@@ -20,6 +20,7 @@ add_library(pmengine SHARED
     decoders/OpusDecoder.cpp
     decoders/AsfDemuxer.cpp
     decoders/WmaDecoder.cpp
+    decoders/WmaLossless.cpp
     decoders/ApeDecoder.cpp
     decoders/AlacDecoder.cpp
     decoders/opus/Celt.cpp
