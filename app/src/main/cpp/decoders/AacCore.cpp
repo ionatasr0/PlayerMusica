@@ -68,9 +68,32 @@ bool AacCore::configure(int objectType, int rateIndex, int channelConfig, std::s
         case 6: outMap_ = {2, 0, 1, 4, 5, 3}; break;
         case 7: outMap_ = {2, 0, 1, 6, 7, 4, 5, 3}; break;
     }
+    static const std::vector<int> layouts[8] = {
+        {}, {0}, {1}, {0, 1}, {0, 1, 0}, {0, 1, 1}, {0, 1, 1, 3}, {0, 1, 1, 1, 3}};
+    layout_ = layouts[channelConfig];
     outChannels_ = (int)outMap_.size();
     ch_.assign(outChannels_, Channel());
+    sbrOn_ = psOut_ = false;
+    sbrUnit_.clear();
     return true;
+}
+
+void AacCore::enableSbr(bool on, bool ps) {
+    sbrUnit_.clear();
+    sbrOn_ = on;
+    psOut_ = on && ps && channelConfig_ == 1;
+    outChannels_ = (int)outMap_.size() + (psOut_ ? 1 : 0);
+    if (!on) return;
+    coreBuf_.assign(outMap_.size() * 1024, 0.0f);
+    for (int t : layout_) {
+        sbrUnit_.emplace_back(new AacSbr(2 * rate_, t == 1));
+        if (psOut_) sbrUnit_.back()->enablePs(true);
+    }
+}
+
+bool AacCore::psSeen() const {
+    for (auto& u : sbrUnit_) if (u->psSeen()) return true;
+    return false;
 }
 
 static int rateToIndex(int rate) {
@@ -93,9 +116,10 @@ bool AacCore::configure(const uint8_t* asc, size_t len, std::string* error) {
     int idx = 0;
     int rate = readRate(&idx);
     int chcfg = (int)br.get(4);
-    sbr_ = false;
+    sbr_ = psSig_ = false;
     if (aot == 5 || aot == 29) {
         sbr_ = true;
+        psSig_ = aot == 29;
         int extIdx; readRate(&extIdx);
         aot = readAot();
     }
@@ -111,7 +135,11 @@ bool AacCore::configure(const uint8_t* asc, size_t len, std::string* error) {
         if (!sbr_ && br.bitsLeft() >= 16) {
             if (br.get(11) == 0x2b7) {
                 int ext = readAot();
-                if (ext == 5 && br.get1()) sbr_ = true;
+                if (ext == 5 && br.get1()) {
+                    sbr_ = true;
+                    int extIdx; readRate(&extIdx);
+                    if (br.bitsLeft() >= 12 && br.get(11) == 0x548) psSig_ = br.get1();
+                }
             }
         }
     }
@@ -122,6 +150,7 @@ bool AacCore::configure(const uint8_t* asc, size_t len, std::string* error) {
 
 void AacCore::reset() {
     for (auto& c : ch_) { memset(c.overlap, 0, sizeof(c.overlap)); c.prevShape = 0; }
+    for (auto& u : sbrUnit_) u->flush();
 }
 
 bool AacCore::readIcsInfo(BitBuf& br, Ics& ics) {
@@ -463,9 +492,11 @@ bool AacCore::skipPce(BitBuf& br) {
 }
 
 bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
-    const int nch = outChannels_;
+    const int nch = (int)outMap_.size();          // canais do núcleo
+    const bool sbr = sbrOn_ && out;
+    float* const dst = sbr ? coreBuf_.data() : out;
     BitBuf br(data, len);
-    int next = 0;
+    int next = 0, elem = 0;
     bool ok = true;
     uint8_t msUsed[8][64];
     while (ok) {
@@ -478,9 +509,11 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                 if (next >= nch) { ok = false; break; }
                 Channel& c = ch_[next];
                 if (!decodeIcs(br, c, false)) { ok = false; break; }
+                elem++;
                 if (!out) { ++next; break; }
                 applyTns(c);
-                filterbank(c, out + outMap_[next], nch);
+                if (sbr) filterbank(c, dst + next * 1024, 1);
+                else filterbank(c, out + outMap_[next], nch);
                 next++;
                 break;
             }
@@ -501,6 +534,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                             for (int b = 0; b < l.ics.maxSfb; b++) msUsed[g][b] = (uint8_t)br.get1();
                 }
                 if (!decodeIcs(br, l, common) || !decodeIcs(br, r, common)) { ok = false; break; }
+                elem++;
                 if (!out) { next += 2; break; }
                 if (common) {
                     if (msPresent) applyMs(l, r, msUsed, msPresent);
@@ -508,8 +542,13 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                 }
                 applyTns(l);
                 applyTns(r);
-                filterbank(l, out + outMap_[next], nch);
-                filterbank(r, out + outMap_[next + 1], nch);
+                if (sbr) {
+                    filterbank(l, dst + next * 1024, 1);
+                    filterbank(r, dst + (next + 1) * 1024, 1);
+                } else {
+                    filterbank(l, out + outMap_[next], nch);
+                    filterbank(r, out + outMap_[next + 1], nch);
+                }
                 next += 2;
                 break;
             }
@@ -526,7 +565,19 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
             case 6: {                               // FIL
                 int cnt = (int)br.get(4);
                 if (cnt == 15) cnt += (int)br.get(8) - 1;
-                br.skip(cnt * 8);
+                const size_t p0 = br.pos();
+                if (cnt > 0) {
+                    int type = (int)br.peek(4);
+                    if (type == 13 || type == 14) {         // EXT_SBR_DATA(_CRC)
+                        sbrSeen_ = true;
+                        lastSbrFilBit = p0 - 4 - (cnt >= 15 ? 8 : 0) - 3;
+                        if (sbr && elem > 0 && elem <= (int)sbrUnit_.size()) {
+                            br.skip(4);
+                            sbrUnit_[elem - 1]->parse(br, cnt * 8 - 4, type == 14);
+                        }
+                    }
+                }
+                br.setPos(p0 + (size_t)cnt * 8);
                 break;
             }
             default: ok = false; break;             // CCE: não suportado
@@ -534,6 +585,25 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
         if (br.overrun()) ok = false;
     }
     if (!out) return ok && next == nch;
+    if (sbr) {
+        // canais que faltaram: só a sobreposição; depois o SBR em todos os elementos
+        for (int c = next; c < nch; c++) {
+            memcpy(dst + c * 1024, ch_[c].overlap, sizeof(float) * 1024);
+            memset(ch_[c].overlap, 0, sizeof(ch_[c].overlap));
+        }
+        const int stride = outChannels_;
+        int first = 0;
+        for (size_t e = 0; e < layout_.size(); e++) {
+            const int n = layout_[e] == 1 ? 2 : 1;
+            const float* in[2] = {dst + first * 1024, dst + (first + n - 1) * 1024};
+            float* o[2] = {out + outMap_[first], out + outMap_[first + n - 1]};
+            int oc = n;
+            if (psOut_) { o[1] = out + 1; oc = 2; }
+            sbrUnit_[e]->apply(in, o, oc, stride);
+            first += n;
+        }
+        return ok && next == nch;
+    }
     if (!ok || next < nch) {
         // bloco ruim: silêncio nos canais que faltaram, e a sobreposição continua
         for (int c = next; c < nch; c++) {

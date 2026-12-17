@@ -18,6 +18,7 @@ bool AacDecoder::open(Source* src, std::string* error) {
         if (!core_.configure(mp4_.config.data(), mp4_.config.size(), error)) return false;
         info_.bitrateKbps = (int)(mp4_.bitrate() / 1000);
         packets_ = std::move(mp4_.samples);
+        setupSbr();
         timeScale_ = mp4_.timescale ? (double)core_.sampleRate() / mp4_.timescale : 1.0;
         skip_ = (int64_t)(mp4_.editSkip * timeScale_ + 0.5);
         int64_t total = mp4_.editLength >= 0 ? (int64_t)(mp4_.editLength * timeScale_ + 0.5)
@@ -28,8 +29,8 @@ bool AacDecoder::open(Source* src, std::string* error) {
     info_.channels = core_.channels();
     info_.bitsPerSample = 0;
     info_.totalFrames = end_ - skip_;
-    info_.codec = core_.sbrSignaled() ? "HE-AAC" : "AAC";
-    pcm_.resize((size_t)1024 * info_.channels);
+    info_.codec = !core_.sbrEnabled() ? "AAC" : core_.channels() > (int)core_.coreChannels() ? "HE-AAC v2" : "HE-AAC";
+    pcm_.resize((size_t)core_.frameLength() * info_.channels);
     pos_ = skip_;
     next_ = 0;
     noiseIndex_.assign(1, core_.noiseState());
@@ -70,19 +71,45 @@ bool AacDecoder::openAdts(std::string* error) {
     }
     if (packets_.empty() || profile < 0) { *error = "AAC (ADTS) sem quadros válidos"; return false; }
     if (!core_.configure(profile, rateIdx, chcfg, error)) return false;
+    setupSbr();
     skip_ = 0;
-    end_ = (int64_t)packets_.size() * 1024;
+    end_ = (int64_t)packets_.size() * core_.frameLength();
     info_.bitrateKbps = (int)(bytes * 8 * core_.sampleRate() / std::max<int64_t>(1, end_) / 1000);
     return true;
 }
 
+// HE-AAC: o SBR pode vir declarado no AudioSpecificConfig ou só aparecer nos elementos
+// FIL (sinalização implícita, comum em ADTS). Decodifica os primeiros pacotes para ver.
+void AacDecoder::setupSbr() {
+    const bool mono = core_.coreChannels() == 1;
+    if (2 * core_.coreRate() > 96000) return;
+    core_.enableSbr(true, mono);
+    std::vector<float> tmp((size_t)2048 * core_.channels());
+    const uint32_t noise = core_.noiseState();
+    for (size_t i = 0; i < packets_.size() && i < 8; i++) {
+        const auto& p = packets_[i];
+        pkt_.resize(p.size + 8);
+        src_->seek(p.offset);
+        if (!src_->readFully(pkt_.data(), p.size)) break;
+        memset(pkt_.data() + p.size, 0, 8);
+        core_.decode(pkt_.data(), p.size, tmp.data());
+    }
+    const bool on = core_.sbrSignaled() || core_.sbrSeen();
+    // Mono com SBR implícito: o PS pode surgir a qualquer momento (sem ele, R = L),
+    // então a saída já é estéreo, como no ffmpeg. Só o SBR explícito sem PS fica mono.
+    const bool ps = mono && on && (core_.psSignaled() || core_.psSeen() || !core_.sbrSignaled());
+    core_.enableSbr(on, ps);
+    core_.reset();
+    core_.restoreNoise(noise);
+}
+
 int64_t AacDecoder::packetTime(size_t i) const {
-    if (adts_) return (int64_t)i * 1024;
+    if (adts_) return (int64_t)i * core_.frameLength();
     return (int64_t)(mp4_.sampleTime(i) * timeScale_ + 0.5);
 }
 
 size_t AacDecoder::packetAt(int64_t t) const {
-    if (adts_) return (size_t)(t / 1024);
+    if (adts_) return (size_t)(t / core_.frameLength());
     return mp4_.sampleAt((int64_t)(t / timeScale_));
 }
 
@@ -97,7 +124,7 @@ bool AacDecoder::decodePacket(size_t i, bool indexOnly) {
     core_.decode(pkt_.data(), p.size, indexOnly ? nullptr : pcm_.data());   // bloco ruim vira silêncio, não erro
     if (indexOnly) return true;
     pcmStart_ = packetTime(i);
-    pcmLen_ = 1024;
+    pcmLen_ = core_.frameLength();
     return true;
 }
 
@@ -125,8 +152,10 @@ bool AacDecoder::seek(int64_t frame) {
     if (target > end_) target = end_;
     size_t p = packetAt(target);
     if (p >= packets_.size()) p = packets_.empty() ? 0 : packets_.size() - 1;
-    // um pacote de pré-rolagem para reconstruir a sobreposição do MDCT
-    next_ = p > 0 ? p - 1 : 0;
+    // pré-rolagem: um pacote para a sobreposição do MDCT; com SBR, mais alguns para os
+    // bancos QMF e os envelopes codificados em delta no tempo
+    const size_t pre = core_.sbrEnabled() ? 3 : 1;
+    next_ = p > pre ? p - pre : 0;
     core_.reset();
     // Reconstitui a sequência PNS desde o último ponto conhecido.
     // Apenas o pacote anterior ao alvo precisa passar pelo banco de filtros.

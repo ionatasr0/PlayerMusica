@@ -19,6 +19,7 @@ interface em Jetpack Compose com tema escuro e animações fluidas.
 | WAV / RF64 (PCM 8–32, float, A-law, µ-law) | próprio, do zero | ✅ tocando (bit-exato) |
 | M4A (AAC/ALAC), Opus, OGG Vorbis, WMA, APE | próprios | Implementados no núcleo C++. Validação parcial, veja os testes abaixo. |
 | WebM / MKA (Opus e Vorbis) | próprio, do zero (demuxer EBML) | ✅ tocando (mesmas amostras do caminho Ogg, seek exato) |
+| HE-AAC v1 (SBR) e v2 (Parametric Stereo), M4A e ADTS | próprio, do zero | ✅ tocando (~133 dB vs ffmpeg, seek exato) |
 
 ### Validação dos decodificadores
 Comparados amostra a amostra com uma referência (`tools/compare_decoders.py`):
@@ -40,6 +41,25 @@ pacotes pelo TOC do Opus ou pelo tamanho de bloco do Vorbis), não os tempos arr
 - Seek com precisão de amostra (Opus 2.5–60 ms, mono/estéreo/5.1, Vorbis mono/estéreo/5.1, WebM com vídeo).
 - Arquivo de 1 hora: abrir ~7–10 ms, 1º seek ~25 ms (host x86).
 - Na biblioteca, `.webm` com imagem (largura > 0 no MediaStore) é tratado como vídeo e fica de fora.
+
+### HE-AAC (SBR e Parametric Stereo)
+SBR (`decoders/AacSbr.cpp`) e PS (`decoders/AacPs.cpp`) escritos a partir da ISO/IEC 14496-3,
+com bancos QMF de 32/64 bandas, gerador de alta frequência e filtragem inversa, envelope com
+limitador, e PS com banco híbrido de 20/34 bandas, decorrelação e IPD/OPD. As tabelas Huffman
+e de janela saem de `tools/gen_sbr_tables.py` (geradas das tabelas LGPL do FFmpeg).
+A sinalização pode ser explícita (AudioSpecificConfig com AOT 5/29 ou extensão 0x2b7) ou
+implícita (só os elementos FIL, comum em ADTS). Neste caso os primeiros pacotes são
+decodificados para detectar o SBR. Mono com SBR implícito sai em estéreo, já que o PS pode
+aparecer depois (igual ao ffmpeg).
+
+- Amostras reais v1/v2 (ADTS e remuxadas para M4A): ~133 dB, alinhamento e tamanho iguais aos do ffmpeg.
+- Fluxos sintéticos com dados SBR/PS aleatórios válidos (`tools/sbrgen.py`, todos os caminhos:
+  acoplamento, harmônicos, grades FIXFIX/FIXVAR/VARFIX/VARVAR, IID/ICC/IPD/OPD 20 e 34 bandas):
+  121–138 dB. Os piores quadros de PS (~100 dB) estão na mesma faixa que o próprio ffmpeg
+  C × SIMD.
+- Seek com 3 pacotes de pré-rolagem. Começar no meio do fluxo dá o mesmo resultado que o
+  ffmpeg cortando no mesmo pacote.
+- Fuzz com ASan/UBSan nos fluxos reais e sintéticos.
 
 ## Arquitetura
 

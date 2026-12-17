@@ -3,6 +3,8 @@
 #pragma once
 #include "../dsp/Bits.h"
 #include "../dsp/Mdct.h"
+#include "AacSbr.h"
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,12 +17,21 @@ public:
     bool configure(const uint8_t* asc, size_t len, std::string* error);
     bool configure(int objectType, int rateIndex, int channelConfig, std::string* error);
 
-    int sampleRate() const { return rate_; }
+    // Taxa, canais e tamanho de quadro da saída (com SBR: 2× a taxa e 2048 amostras).
+    int sampleRate() const { return sbrOn_ ? 2 * rate_ : rate_; }
+    int coreRate() const { return rate_; }
+    int coreChannels() const { return (int)outMap_.size(); }
     int channels() const { return outChannels_; }
-    int frameLength() const { return 1024; }
-    bool sbrSignaled() const { return sbr_; }
+    int frameLength() const { return sbrOn_ ? 2048 : 1024; }
+    bool sbrSignaled() const { return sbr_; }       // explícito no AudioSpecificConfig
+    bool psSignaled() const { return psSig_; }
+    // Liga o SBR (HE-AAC). ps: num fluxo mono, a saída vira estéreo (HE-AAC v2).
+    void enableSbr(bool on, bool ps);
+    bool sbrEnabled() const { return sbrOn_; }
+    bool sbrSeen() const { return sbrSeen_; }        // algum FIL trouxe dados SBR
+    bool psSeen() const;
 
-    // Decodifica um bloco; out recebe 1024 × channels() floats intercalados.
+    // Decodifica um bloco; out recebe frameLength() × channels() floats intercalados.
     // Retorna false se o bloco estiver corrompido (out recebe silêncio).
     bool decode(const uint8_t* data, size_t len, float* out);
     uint32_t noiseState() const { return rng_; }
@@ -28,6 +39,7 @@ public:
     void reset();   // zera a sobreposição (após seek)
 
     static const int kRates[13];
+    size_t lastSbrFilBit = 0;    // diagnóstico (testes): posição do último FIL com SBR
 
 private:
     enum { ONLY_LONG = 0, LONG_START = 1, EIGHT_SHORT = 2, LONG_STOP = 3 };
@@ -65,7 +77,10 @@ private:
     bool skipPce(BitBuf& br);
 
     int rate_ = 0, rateIndex_ = 0, channelConfig_ = 0, outChannels_ = 0, objectType_ = 0;
-    bool sbr_ = false;
+    bool sbr_ = false, psSig_ = false, sbrOn_ = false, sbrSeen_ = false, psOut_ = false;
+    std::vector<int> layout_;                      // tipo de cada elemento esperado (0 SCE, 1 CPE, 3 LFE)
+    std::vector<std::unique_ptr<AacSbr>> sbrUnit_; // um por elemento
+    std::vector<float> coreBuf_;                   // saída do núcleo por canal (1024 cada) quando há SBR
     std::vector<Channel> ch_;
     std::vector<int> outMap_;        // canal decodificado → posição na saída (ordem WAV)
     Huffman hcb_[12];

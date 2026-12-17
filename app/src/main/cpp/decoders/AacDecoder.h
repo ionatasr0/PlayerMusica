@@ -17,6 +17,7 @@ public:
 
 private:
     bool openAdts(std::string* error);
+    void setupSbr();
     bool decodePacket(size_t i, bool indexOnly = false);
     int64_t packetTime(size_t i) const;       // em amostras de saída
     size_t packetAt(int64_t t) const;

@@ -14,6 +14,8 @@ add_library(pmengine SHARED
     decoders/Mp4Demuxer.cpp
     decoders/AacCore.cpp
     decoders/AacDecoder.cpp
+    decoders/AacSbr.cpp
+    decoders/AacPs.cpp
     decoders/OggDemuxer.cpp
     decoders/VorbisDecoder.cpp
     decoders/OggAudioDecoder.cpp
