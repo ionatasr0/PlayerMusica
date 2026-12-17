@@ -8,6 +8,8 @@
 #include "../decoders/OpusDecoder.h"
 #include "../decoders/WmaDecoder.h"
 #include "../decoders/ApeDecoder.h"
+#include "../decoders/AlacDecoder.h"
+#include "../decoders/Mp4Demuxer.h"
 
 namespace pm {
 
@@ -59,7 +61,14 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
         case Format::Wav: d = std::make_unique<WavDecoder>(); break;
         case Format::Flac: d = std::make_unique<FlacDecoder>(); break;
         case Format::Mp3: d = std::make_unique<Mp3Decoder>(); break;
-        case Format::Mp4: d = std::make_unique<AacDecoder>(false); break;
+        case Format::Mp4: {
+            // AAC ou ALAC: olha o codec da faixa de áudio
+            Mp4Demuxer probe;
+            std::string e;
+            if (probe.open(src, &e) && probe.codec == 0x616c6163 /* alac */) d = std::make_unique<AlacDecoder>();
+            else d = std::make_unique<AacDecoder>(false);
+            break;
+        }
         case Format::Aac: d = std::make_unique<AacDecoder>(true); break;
         case Format::Wma: d = std::make_unique<WmaDecoder>(); break;
         case Format::Ape: d = std::make_unique<ApeDecoder>(); break;
