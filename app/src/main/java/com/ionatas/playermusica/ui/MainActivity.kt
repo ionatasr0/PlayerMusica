@@ -9,10 +9,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.ionatas.playermusica.PlayerApp
+import com.ionatas.playermusica.ui.theme.Pm
 import com.ionatas.playermusica.ui.theme.PlayerMusicaTheme
 import kotlinx.coroutines.launch
 
@@ -37,7 +39,10 @@ class MainActivity : ComponentActivity() {
         hasPermission.value = granted()
         setContent {
             PlayerMusicaTheme {
-                AppRoot(hasPermission = hasPermission.value, onRequestPermission = ::askPermissions)
+                // Surface define a cor de conteúdo padrão (texto/ícones claros sobre o fundo escuro)
+                Surface(color = Pm.Bg, contentColor = Pm.Text) {
+                    AppRoot(hasPermission = hasPermission.value, onRequestPermission = ::askPermissions)
+                }
             }
         }
         if (hasPermission.value) loadLibrary() else askPermissions()

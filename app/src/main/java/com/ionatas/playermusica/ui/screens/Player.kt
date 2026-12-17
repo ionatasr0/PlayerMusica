@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -340,7 +341,7 @@ fun SeekBar(positionMs: Long, durationMs: Long, accent: Color, onSeek: (Long) ->
                 .height(28.dp)
                 .pointerInput(durationMs) {
                     widthPx = size.width.toFloat()
-                    androidx.compose.foundation.gestures.detectTapGestures { o -> onSeek((o.x / size.width * durationMs).toLong()) }
+                    detectTapGestures { o -> onSeek((o.x / size.width * durationMs).toLong()) }
                 }
                 .pointerInput(durationMs) {
                     detectHorizontalDragGestures(

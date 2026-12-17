@@ -377,7 +377,8 @@ class PlayerController(private val app: Context, private val repo: LibraryReposi
         if (nextPreparedUid == uid) nextPreparedUid = -1
         _duration.value = _queue.value[idx].track.durationMs
         if (changed) loadLyrics(_queue.value[idx].track)
-        prepareNext(force = true)
+        // após uma transição gapless a "próxima" mudou; num load ela já foi preparada
+        prepareNext(force = false)
         saveState()
         onStateChanged?.invoke()
     }

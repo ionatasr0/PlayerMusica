@@ -133,15 +133,21 @@ class LibraryRepository(private val context: Context) {
         val display = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)) ?: path.substringAfterLast('/')
         val rawTitle = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE))
         val title = if (rawTitle.isNullOrBlank()) display.substringBeforeLast('.') else rawTitle
-        val artist = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST))
+        var artist = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST))
             ?.takeUnless { it.isBlank() || it == "<unknown>" } ?: UNKNOWN_ARTIST
+        var finalTitle = title
+        // sem tags: tenta o padrão "Artista - Título" do nome do arquivo
+        if (artist == UNKNOWN_ARTIST && title.contains(" - ")) {
+            artist = title.substringBefore(" - ").trim()
+            finalTitle = title.substringAfter(" - ").trim()
+        }
         val folder = path.substringBeforeLast('/').substringAfterLast('/')
         val album = c.getString(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM))
             ?.takeUnless { it.isBlank() || it == "<unknown>" } ?: folder
         return Track(
             id = id,
             uri = ContentUris.withAppendedId(base, id),
-            title = title,
+            title = finalTitle,
             artist = artist,
             album = album,
             albumId = c.getLong(c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)),

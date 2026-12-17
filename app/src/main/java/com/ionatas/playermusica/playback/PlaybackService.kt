@@ -39,6 +39,7 @@ class PlaybackService : Service() {
     private var artwork: Bitmap? = null
     private var artworkFor = -1L
     private var foreground = false
+    private var lastSig = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -126,6 +127,10 @@ class PlaybackService : Service() {
                 )
                 .build()
         )
+        // evita republicar a notificação quando nada visível mudou
+        val sig = "${t.id}|$playing|${System.identityHashCode(artwork)}|$forceForeground"
+        if (sig == lastSig && !forceForeground) return
+        lastSig = sig
         val n = buildNotification(t.title, t.artist, playing)
         if (playing || forceForeground) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
