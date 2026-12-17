@@ -18,6 +18,8 @@ add_library(pmengine SHARED
     decoders/VorbisDecoder.cpp
     decoders/OggAudioDecoder.cpp
     decoders/OpusDecoder.cpp
+    decoders/AsfDemuxer.cpp
+    decoders/WmaDecoder.cpp
     decoders/opus/Celt.cpp
     decoders/opus/Silk.cpp
     decoders/opus/OpusStream.cpp

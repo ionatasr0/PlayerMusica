@@ -6,6 +6,7 @@
 #include "../decoders/AacDecoder.h"
 #include "../decoders/VorbisDecoder.h"
 #include "../decoders/OpusDecoder.h"
+#include "../decoders/WmaDecoder.h"
 
 namespace pm {
 
@@ -59,6 +60,7 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
         case Format::Mp3: d = std::make_unique<Mp3Decoder>(); break;
         case Format::Mp4: d = std::make_unique<AacDecoder>(false); break;
         case Format::Aac: d = std::make_unique<AacDecoder>(true); break;
+        case Format::Wma: d = std::make_unique<WmaDecoder>(); break;
         case Format::Ogg: {
             // Vorbis ou Opus: olha o 1º pacote
             uint8_t h[40] = {};
