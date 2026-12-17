@@ -3,6 +3,8 @@
 #include "../decoders/WavDecoder.h"
 #include "../decoders/FlacDecoder.h"
 #include "../decoders/Mp3Decoder.h"
+#include "../decoders/AacDecoder.h"
+#include "../decoders/VorbisDecoder.h"
 
 namespace pm {
 
@@ -18,6 +20,7 @@ Format sniffFormat(Source* src) {
         src->read(b, 16);
         if (memcmp(b, "fLaC", 4) == 0) return Format::Flac;
         if (memcmp(b, "MAC ", 4) == 0) return Format::Ape;
+        if (b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) return Format::Aac;
         return Format::Mp3;   // ID3v2 sem outra assinatura → quase sempre MP3
     }
     if ((memcmp(b, "RIFF", 4) == 0 || memcmp(b, "RF64", 4) == 0) && memcmp(b + 8, "WAVE", 4) == 0) return Format::Wav;
@@ -27,6 +30,7 @@ Format sniffFormat(Source* src) {
     if (memcmp(b, "MAC ", 4) == 0) return Format::Ape;
     static const uint8_t asf[8] = {0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11};
     if (memcmp(b, asf, 8) == 0) return Format::Wma;
+    if (b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) return Format::Aac;   // ADTS (layer = 00)
     if (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) return Format::Mp3;
     return Format::Unknown;
 }
@@ -38,6 +42,7 @@ const char* formatName(Format f) {
         case Format::Mp3: return "MP3";
         case Format::Ogg: return "OGG/Opus";
         case Format::Mp4: return "M4A";
+        case Format::Aac: return "AAC";
         case Format::Wma: return "WMA";
         case Format::Ape: return "APE";
         default: return "desconhecido";
@@ -51,6 +56,22 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
         case Format::Wav: d = std::make_unique<WavDecoder>(); break;
         case Format::Flac: d = std::make_unique<FlacDecoder>(); break;
         case Format::Mp3: d = std::make_unique<Mp3Decoder>(); break;
+        case Format::Mp4: d = std::make_unique<AacDecoder>(false); break;
+        case Format::Aac: d = std::make_unique<AacDecoder>(true); break;
+        case Format::Ogg: {
+            // Vorbis ou Opus: olha o 1º pacote
+            uint8_t h[40] = {};
+            src->seek(0);
+            src->read(h, sizeof(h));
+            int nseg = h[26];
+            const uint8_t* p = h + 27 + nseg;
+            if (27 + nseg + 8 <= (int)sizeof(h) && memcmp(p, "OpusHead", 8) == 0) {
+                *error = "Decodificador Opus chega em breve";
+                return nullptr;
+            }
+            d = std::make_unique<VorbisDecoder>();
+            break;
+        }
         case Format::Unknown:
             // Sem assinatura clara: tenta MP3 (alguns arquivos têm lixo no início).
             d = std::make_unique<Mp3Decoder>();

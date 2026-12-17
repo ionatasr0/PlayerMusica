@@ -11,6 +11,12 @@ add_library(pmengine SHARED
     decoders/WavDecoder.cpp
     decoders/FlacDecoder.cpp
     decoders/Mp3Decoder.cpp
+    decoders/Mp4Demuxer.cpp
+    decoders/AacCore.cpp
+    decoders/AacDecoder.cpp
+    decoders/OggDemuxer.cpp
+    decoders/VorbisDecoder.cpp
+    dsp/Mdct.cpp
     output/AAudioOutput.cpp
     output/OpenSLOutput.cpp
     jni/jni_bridge.cpp)
