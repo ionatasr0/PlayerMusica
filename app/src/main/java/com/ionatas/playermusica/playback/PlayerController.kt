@@ -446,7 +446,7 @@ class PlayerController(private val app: Context, private val repo: LibraryReposi
                 val dur = engine.durationMs
                 _position.value = PositionSnapshot(pos, SystemClock.uptimeMillis(), _playing.value)
                 if (dur > 0) _duration.value = dur
-                if (tick % 5 == 0) _info.value = engine.trackInfo
+                _info.value = engine.trackInfo
                 if (_playing.value && tick % 50 == 0) saveState()
             }
             tick++
