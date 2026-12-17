@@ -478,6 +478,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                 if (next >= nch) { ok = false; break; }
                 Channel& c = ch_[next];
                 if (!decodeIcs(br, c, false)) { ok = false; break; }
+                if (!out) { ++next; break; }
                 applyTns(c);
                 filterbank(c, out + outMap_[next], nch);
                 next++;
@@ -500,6 +501,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                             for (int b = 0; b < l.ics.maxSfb; b++) msUsed[g][b] = (uint8_t)br.get1();
                 }
                 if (!decodeIcs(br, l, common) || !decodeIcs(br, r, common)) { ok = false; break; }
+                if (!out) { next += 2; break; }
                 if (common) {
                     if (msPresent) applyMs(l, r, msUsed, msPresent);
                     applyIntensity(l, r, msUsed, msPresent);
@@ -531,6 +533,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
         }
         if (br.overrun()) ok = false;
     }
+    if (!out) return ok && next == nch;
     if (!ok || next < nch) {
         // bloco ruim: silêncio nos canais que faltaram, e a sobreposição continua
         for (int c = next; c < nch; c++) {
