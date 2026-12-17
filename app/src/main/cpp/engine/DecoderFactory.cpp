@@ -10,6 +10,7 @@
 #include "../decoders/ApeDecoder.h"
 #include "../decoders/AlacDecoder.h"
 #include "../decoders/Mp4Demuxer.h"
+#include "../decoders/MatroskaDemuxer.h"
 
 namespace pm {
 std::unique_ptr<Decoder> makeWmaLossless();
@@ -32,6 +33,7 @@ Format sniffFormat(Source* src) {
     if ((memcmp(b, "RIFF", 4) == 0 || memcmp(b, "RF64", 4) == 0) && memcmp(b + 8, "WAVE", 4) == 0) return Format::Wav;
     if (memcmp(b, "fLaC", 4) == 0) return Format::Flac;
     if (memcmp(b, "OggS", 4) == 0) return Format::Ogg;
+    if (MatroskaDemuxer::isMatroska(b)) return Format::Matroska;
     if (memcmp(b + 4, "ftyp", 4) == 0) return Format::Mp4;
     if (memcmp(b, "MAC ", 4) == 0) return Format::Ape;
     static const uint8_t asf[8] = {0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11};
@@ -51,6 +53,7 @@ const char* formatName(Format f) {
         case Format::Aac: return "AAC";
         case Format::Wma: return "WMA";
         case Format::Ape: return "APE";
+        case Format::Matroska: return "WebM/Matroska";
         default: return "desconhecido";
     }
 }
@@ -79,6 +82,13 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
             break;
         }
         case Format::Ape: d = std::make_unique<ApeDecoder>(); break;
+        case Format::Matroska: {
+            MatroskaDemuxer probe;
+            if (!probe.open(src, error)) return nullptr;
+            if (probe.codec == MatroskaDemuxer::Codec::Opus) d = std::make_unique<OpusDecoder>();
+            else d = std::make_unique<VorbisDecoder>();
+            break;
+        }
         case Format::Ogg: {
             // Vorbis ou Opus: olha o 1º pacote
             uint8_t h[40] = {};

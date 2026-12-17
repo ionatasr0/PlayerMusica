@@ -32,7 +32,7 @@ protected:
     StreamInfo info_;
 };
 
-enum class Format { Unknown, Wav, Flac, Mp3, Ogg, Mp4, Wma, Ape, Aac };
+enum class Format { Unknown, Wav, Flac, Mp3, Ogg, Mp4, Wma, Ape, Aac, Matroska };
 
 // Identifica o formato pelos bytes do arquivo (não confia na extensão).
 Format sniffFormat(Source* src);

@@ -1,4 +1,4 @@
-// PlayerMusica — decoder Vorbis I (dentro de Ogg), escrito do zero a partir da especificação.
+// PlayerMusica — decoder Vorbis I (em Ogg ou WebM/Matroska), escrito do zero a partir da especificação.
 #pragma once
 #include "../engine/Decoder.h"
 #include "../dsp/Bits.h"
@@ -51,6 +51,16 @@ private:
     void decodeAudioPacket(const std::vector<uint8_t>& pkt) override { decodePacket(pkt); }
     void resetCodec() override { prevN_ = 0; }
     bool decodePacket(const std::vector<uint8_t>& pkt);
+    int packetBlockSize(const std::vector<uint8_t>& pkt) const;   // 0 se não for pacote de áudio
+    void scanReset() override { scanPrevBs_ = 0; }
+    int64_t scanFrame(const std::vector<uint8_t>& head) override {
+        int bs = packetBlockSize(head);
+        if (bs == 0) return 0;
+        int64_t n = scanPrevBs_ ? (scanPrevBs_ + bs) / 4 : 0;
+        scanPrevBs_ = bs;
+        return n;
+    }
+    int scanPrevBs_ = 0;
 
     Source* src_ = nullptr;
     int bs_[2] = {0, 0};

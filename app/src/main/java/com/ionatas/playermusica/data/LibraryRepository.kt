@@ -27,8 +27,12 @@ class LibraryRepository(private val context: Context) {
 
     private val collator = Collator.getInstance(Locale("pt", "BR")).apply { strength = Collator.PRIMARY }
 
+    /** Arquivos .webm/.mkv que o MediaStore identificou como vídeo (ficam fora da biblioteca). */
+    private val videos = HashSet<String>()
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val byPath = LinkedHashMap<String, Track>()
+        videos.clear()
         runCatching { queryAudio(byPath) }
         runCatching { queryFiles(byPath) }
         runCatching { walkFolders(byPath) }
@@ -83,21 +87,31 @@ class LibraryRepository(private val context: Context) {
         val exts = NativeEngine.KNOWN
         val sel = exts.joinToString(" OR ") { "${MediaStore.Files.FileColumns.DATA} LIKE ?" }
         val args = exts.map { "%.$it" }.toTypedArray()
-        val proj = arrayOf(
+        val proj = mutableListOf(
             MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
             MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.DATE_ADDED,
-            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.MediaColumns.WIDTH,
         )
-        context.contentResolver.query(uri, proj, sel, args, null)?.use { c ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) proj += MediaStore.MediaColumns.DURATION
+        context.contentResolver.query(uri, proj.toTypedArray(), sel, args, null)?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val iData = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
             val iSize = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
             val iDate = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
+            val iWidth = c.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+            val iDur = c.getColumnIndex("duration")
             while (c.moveToNext()) {
                 val path = c.getString(iData) ?: continue
                 if (out.containsKey(path)) continue
+                // WebM/Matroska com imagem é vídeo, não música
+                if (path.substringAfterLast('.').lowercase() in VIDEO_CAPABLE &&
+                    iWidth >= 0 && !c.isNull(iWidth) && c.getInt(iWidth) > 0) {
+                    videos += path
+                    continue
+                }
                 val id = c.getLong(iId)
-                out[path] = fileTrack(ContentUris.withAppendedId(uri, id), id, path, c.getLong(iSize), c.getLong(iDate))
+                val dur = if (iDur >= 0 && !c.isNull(iDur)) c.getLong(iDur) else 0L
+                out[path] = fileTrack(ContentUris.withAppendedId(uri, id), id, path, c.getLong(iSize), c.getLong(iDate), dur)
             }
         }
     }
@@ -111,20 +125,20 @@ class LibraryRepository(private val context: Context) {
             if (!root.canRead()) continue
             root.walkTopDown().maxDepth(6).filter { it.isFile }.forEach { f ->
                 val ext = f.extension.lowercase()
-                if (ext in NativeEngine.KNOWN && !out.containsKey(f.absolutePath)) {
+                if (ext in NativeEngine.KNOWN && !out.containsKey(f.absolutePath) && f.absolutePath !in videos) {
                     out[f.absolutePath] = fileTrack(Uri.fromFile(f), f.absolutePath.hashCode().toLong(), f.absolutePath, f.length(), f.lastModified() / 1000)
                 }
             }
         }
     }
 
-    private fun fileTrack(uri: Uri, id: Long, path: String, size: Long, date: Long): Track {
+    private fun fileTrack(uri: Uri, id: Long, path: String, size: Long, date: Long, durationMs: Long = 0): Track {
         val name = path.substringAfterLast('/').substringBeforeLast('.')
         val folder = path.substringBeforeLast('/').substringAfterLast('/')
         // "Artista - Título.ext" é o padrão mais comum de nome de arquivo
         val parts = name.split(" - ", limit = 2)
         val (artist, title) = if (parts.size == 2) parts[0].trim() to parts[1].trim() else UNKNOWN_ARTIST to name
-        return Track(id, uri, title, artist, folder, folder.hashCode().toLong(), 0, path, folder, 0, date, size)
+        return Track(id, uri, title, artist, folder, folder.hashCode().toLong(), durationMs, path, folder, 0, date, size)
     }
 
     private fun trackFromCursor(c: Cursor, base: Uri): Track? {
@@ -176,5 +190,6 @@ class LibraryRepository(private val context: Context) {
 
     companion object {
         const val UNKNOWN_ARTIST = "Artista desconhecido"
+        private val VIDEO_CAPABLE = setOf("webm", "mka")
     }
 }

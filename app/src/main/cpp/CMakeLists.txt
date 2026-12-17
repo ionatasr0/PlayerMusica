@@ -17,6 +17,7 @@ add_library(pmengine SHARED
     decoders/OggDemuxer.cpp
     decoders/VorbisDecoder.cpp
     decoders/OggAudioDecoder.cpp
+    decoders/MatroskaDemuxer.cpp
     decoders/OpusDecoder.cpp
     decoders/AsfDemuxer.cpp
     decoders/WmaDecoder.cpp

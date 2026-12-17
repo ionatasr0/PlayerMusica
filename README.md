@@ -18,6 +18,7 @@ interface em Jetpack Compose com tema escuro e animações fluidas.
 | FLAC (8–32 bits, até 8 canais) | próprio, do zero | ✅ tocando (bit-exato) |
 | WAV / RF64 (PCM 8–32, float, A-law, µ-law) | próprio, do zero | ✅ tocando (bit-exato) |
 | M4A (AAC/ALAC), Opus, OGG Vorbis, WMA, APE | próprios | Implementados no núcleo C++. Validação parcial, veja os testes abaixo. |
+| WebM / MKA (Opus e Vorbis) | próprio, do zero (demuxer EBML) | ✅ tocando (mesmas amostras do caminho Ogg, seek exato) |
 
 ### Validação dos decodificadores
 Comparados amostra a amostra com uma referência (`tools/compare_decoders.py`):
@@ -27,6 +28,18 @@ Comparados amostra a amostra com uma referência (`tools/compare_decoders.py`):
   VBR, 320 kbps, mono, MPEG-2 (22 kHz), MPEG-2.5 (8 kHz), estéreo e joint stereo.
 - **Duração gapless** exata e **seek com precisão de amostra** em todos os casos.
 - Motor testado com AddressSanitizer: transição entre faixas sem nenhuma amostra de silêncio.
+
+### WebM / Matroska (Opus e Vorbis)
+Demuxer EBML próprio (`decoders/MatroskaDemuxer.cpp`): pega a 1ª faixa de áudio Opus ou Vorbis,
+aceita clusters de tamanho desconhecido (gravações de navegador/MediaRecorder), laçamento
+Xiph/EBML/fixo e compressão "header stripping". O fim vem do `DiscardPadding` aplicado às
+amostras decodificadas e o seek usa a posição exata de cada cluster (somando a duração dos
+pacotes pelo TOC do Opus ou pelo tamanho de bloco do Vorbis), não os tempos arredondados em ms.
+
+- Saída idêntica à dos mesmos pacotes remuxados para Ogg; tamanho igual ao do ffmpeg em todos os testes.
+- Seek com precisão de amostra (Opus 2.5–60 ms, mono/estéreo/5.1, Vorbis mono/estéreo/5.1, WebM com vídeo).
+- Arquivo de 1 hora: abrir ~7–10 ms, 1º seek ~25 ms (host x86).
+- Na biblioteca, `.webm` com imagem (largura > 0 no MediaStore) é tratado como vídeo e fica de fora.
 
 ## Arquitetura
 

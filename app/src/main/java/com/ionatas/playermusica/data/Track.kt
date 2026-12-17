@@ -21,7 +21,7 @@ data class Track(
     /** O motor próprio já decodifica este formato? */
     val supported: Boolean get() = ext in NativeEngine.SUPPORTED || ext.isEmpty()
     val formatLabel: String get() = when (ext) {
-        "opus" -> "OPUS"; "oga", "ogg" -> "OGG"; else -> ext.uppercase()
+        "opus" -> "OPUS"; "oga", "ogg" -> "OGG"; "webm" -> "WEBM"; "mka" -> "MKA"; else -> ext.uppercase()
     }
 }
 

@@ -73,7 +73,7 @@ class NativeEngine(apiLevel: Int, nativeRate: Int, framesPerBurst: Int) {
         init { System.loadLibrary("pmengine") }
 
         /** A biblioteca e a fila aceitam os mesmos formatos. O núcleo verifica os bytes. */
-        val SUPPORTED = setOf("mp3", "flac", "wav", "m4a", "aac", "opus", "ogg", "oga", "wma", "ape")
+        val SUPPORTED = setOf("mp3", "flac", "wav", "m4a", "aac", "opus", "ogg", "oga", "wma", "ape", "webm", "mka")
         val KNOWN = SUPPORTED
     }
 }

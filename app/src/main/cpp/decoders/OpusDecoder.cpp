@@ -1,4 +1,5 @@
 #include "OpusDecoder.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -9,11 +10,58 @@ static const int8_t kVorbisToWavOpus[9][8] = {
     {}, {0}, {0, 1}, {0, 2, 1}, {0, 1, 2, 3}, {0, 2, 1, 3, 4},
     {0, 2, 1, 4, 5, 3}, {0, 2, 1, 5, 6, 4, 3}, {0, 2, 1, 6, 7, 4, 5, 3}};
 
+// Amostras (a 48 kHz) de um pacote Opus, pelo TOC (RFC 6716, 3.1). 0 se inválido.
+int OpusDecoder::packetSamples(const uint8_t* d, size_t len) {
+    if (len < 1) return 0;
+    int cfg = d[0] >> 3;
+    static const int kSilk[4] = {480, 960, 1920, 2880};
+    int spf = cfg < 12 ? kSilk[cfg & 3] : cfg < 16 ? ((cfg & 1) ? 960 : 480) : (120 << (cfg & 3));
+    int count;
+    switch (d[0] & 3) {
+        case 0: count = 1; break;
+        case 3: count = len >= 2 ? (d[1] & 0x3F) : 0; break;
+        default: count = 2; break;
+    }
+    return spf * count;
+}
+
 bool OpusDecoder::open(Source* src, std::string* error) {
+    bool mkv = false;
+    if (openMatroska(src, MatroskaDemuxer::Codec::Opus, error, &mkv)) {
+        if (!parseHead(mkv_.codecPrivate, error)) return false;
+        // fim exato: tempo do último pacote + duração pelo TOC − DiscardPadding
+        int64_t end = 0;
+        auto last = mkv_.tail(1);
+        if (!last.empty() && last[0].ptsNs != MatroskaDemuxer::kNoPts) {
+            int64_t e = nsToSamples(last[0].ptsNs) + packetSamples(last[0].data.data(), last[0].data.size()) -
+                        nsToSamples(last[0].discardNs);
+            end = std::max<int64_t>(e, 0);
+        } else if (mkv_.durationNs > 0) {
+            end = origin_ + nsToSamples((int64_t)mkv_.durationNs);
+        }
+        finishOpen(end);
+        // A duração pelo tempo do bloco pode errar até 1 ms para cada lado; o corte
+        // exato do fim vem do DiscardPadding, então o limite fica com folga.
+        if (total_ > 0) total_ += 48;
+        if (total_ > 0) info_.bitrateKbps = (int)(src->size() * 8 * 48000 / total_ / 1000);
+        return true;
+    }
+    if (mkv) return false;
     if (!ogg_.open(src, error)) return false;
     OggDemuxer::Packet head, tags;
-    if (!ogg_.next(head) || !isOpusHeader(head.data)) { *error = "Opus: cabeçalho OpusHead ausente"; return false; }
-    const uint8_t* h = head.data.data();
+    if (!ogg_.next(head)) { *error = "Opus: cabeçalho OpusHead ausente"; return false; }
+    if (!parseHead(head.data, error)) return false;
+    if (!ogg_.next(tags)) { *error = "Opus: cabeçalho de comentários ausente"; return false; }
+    dataStart_ = ogg_.pageOffset();
+    finishOpen(ogg_.lastGranule());
+    if (total_ > 0) info_.bitrateKbps = (int)(src->size() * 8 * 48000 / total_ / 1000);
+    return true;
+}
+
+bool OpusDecoder::parseHead(const std::vector<uint8_t>& headData, std::string* error) {
+    if (!isOpusHeader(headData)) { *error = "Opus: cabeçalho OpusHead ausente"; return false; }
+    const auto& head = headData;
+    const uint8_t* h = head.data();
     if ((h[8] & 0xF0) != 0) { *error = "Opus: versão de cabeçalho não suportada"; return false; }
     int channels = h[9];
     int preSkip = h[10] | h[11] << 8;
@@ -27,7 +75,7 @@ bool OpusDecoder::open(Source* src, std::string* error) {
         coupled_ = channels == 2;
         for (int c = 0; c < channels; c++) map[c] = c;
     } else {
-        if (head.data.size() < 21u + channels) { *error = "Opus: cabeçalho inválido"; return false; }
+        if (head.size() < 21u + channels) { *error = "Opus: cabeçalho inválido"; return false; }
         nStreams = h[19];
         coupled_ = h[20];
         if (nStreams < 1 || coupled_ > nStreams) { *error = "Opus: cabeçalho inválido"; return false; }
@@ -48,17 +96,12 @@ bool OpusDecoder::open(Source* src, std::string* error) {
         streams_.back()->init(s < coupled_ ? 2 : 1);
     }
     gain_ = (float)std::pow(10.0, gainQ8 / (20.0 * 256.0));
-    if (!ogg_.next(tags)) { *error = "Opus: cabeçalho de comentários ausente"; return false; }
-
-    dataStart_ = ogg_.pageOffset();
     info_.sampleRate = 48000;
     info_.channels = channels;
     info_.bitsPerSample = 0;
-    info_.codec = "Opus";
+    info_.codec = useMkv_ ? std::string("Opus (") + mkv_.containerName() + ")" : "Opus";
     origin_ = preSkip;
     preroll_ = 3840;
-    finishOpen(ogg_.lastGranule());
-    if (total_ > 0) info_.bitrateKbps = (int)(src->size() * 8 * 48000 / total_ / 1000);
     return true;
 }
 

@@ -16,7 +16,28 @@ struct Handle {
     JNIEnv* threadEnv = nullptr;  // env da thread do motor
 };
 
-jstring str(JNIEnv* env, const std::string& s) { return env->NewStringUTF(s.c_str()); }
+// NewStringUTF exige UTF-8 modificado válido (sem sequências de 4 bytes); texto
+// vindo de arquivo corrompido derrubaria o app. Troca o que for inválido por '?'.
+std::string safeUtf8(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    const auto* p = reinterpret_cast<const unsigned char*>(in.data());
+    size_t n = in.size(), i = 0;
+    while (i < n) {
+        unsigned c = p[i];
+        int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 0;
+        bool ok = len > 0 && i + len <= n && c != 0xC0 && c != 0xC1;
+        for (int k = 1; ok && k < len; k++) ok = (p[i + k] & 0xC0) == 0x80;
+        if (ok && len == 3) {
+            unsigned cp = (c & 0x0F) << 12 | (p[i + 1] & 0x3F) << 6 | (p[i + 2] & 0x3F);
+            ok = cp >= 0x800 && (cp < 0xD800 || cp > 0xDFFF);
+        }
+        if (ok) { out.append(in, i, (size_t)len); i += (size_t)len; }
+        else { out.push_back('?'); i++; }
+    }
+    return out;
+}
+jstring str(JNIEnv* env, const std::string& s) { return env->NewStringUTF(safeUtf8(s).c_str()); }
 Handle* H(jlong h) { return reinterpret_cast<Handle*>(h); }
 } // namespace
 
@@ -40,7 +61,7 @@ Java_com_ionatas_playermusica_engine_NativeEngine_nativeCreate(JNIEnv* env, jobj
     cb.event = [h](int type, int64_t token, const std::string& msg) {
         JNIEnv* e = h->threadEnv;
         if (!e) return;
-        jstring m = e->NewStringUTF(msg.c_str());
+        jstring m = e->NewStringUTF(safeUtf8(msg).c_str());
         e->CallVoidMethod(h->listener, h->onEvent, (jint)type, (jlong)token, m);
         if (e->ExceptionCheck()) e->ExceptionClear();
         e->DeleteLocalRef(m);

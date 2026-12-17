@@ -29,12 +29,39 @@ static int lookup1Values(int entries, int dims) {
 
 bool VorbisDecoder::open(Source* src, std::string* error) {
     src_ = src;
-    if (!ogg_.open(src, error)) return false;
-    OggDemuxer::Packet p;
     std::vector<uint8_t> hdr[3];
+    bool mkv = false;
+    if (openMatroska(src, MatroskaDemuxer::Codec::Vorbis, error, &mkv)) {
+        // CodecPrivate: os 3 cabeçalhos com laçamento Xiph
+        const auto& cp = mkv_.codecPrivate;
+        size_t pos = 1, sizes[2] = {0, 0};
+        if (cp.empty() || cp[0] != 2) { *error = "Vorbis: CodecPrivate inválido"; return false; }
+        for (int i = 0; i < 2; i++) {
+            int c;
+            do {
+                if (pos >= cp.size()) { *error = "Vorbis: CodecPrivate inválido"; return false; }
+                c = cp[pos++];
+                sizes[i] += (size_t)c;
+            } while (c == 255);
+        }
+        if (pos + sizes[0] + sizes[1] > cp.size()) { *error = "Vorbis: CodecPrivate inválido"; return false; }
+        hdr[0].assign(cp.begin() + pos, cp.begin() + pos + sizes[0]);
+        pos += sizes[0];
+        hdr[1].assign(cp.begin() + pos, cp.begin() + pos + sizes[1]);
+        pos += sizes[1];
+        hdr[2].assign(cp.begin() + pos, cp.end());
+    } else if (mkv) {
+        return false;
+    } else {
+        if (!ogg_.open(src, error)) return false;
+        OggDemuxer::Packet p;
+        for (int i = 0; i < 3; i++) {
+            if (!ogg_.next(p)) { *error = "Vorbis: cabeçalhos incompletos"; return false; }
+            hdr[i] = std::move(p.data);
+        }
+        dataStart_ = ogg_.pageOffset();
+    }
     for (int i = 0; i < 3; i++) {
-        if (!ogg_.next(p)) { *error = "Vorbis: cabeçalhos incompletos"; return false; }
-        hdr[i] = std::move(p.data);
         if (hdr[i].size() < 7 || hdr[i][0] != 2 * i + 1 || memcmp(&hdr[i][1], "vorbis", 6) != 0) {
             *error = i == 0 ? "Ogg sem Vorbis" : "Vorbis: cabeçalho inválido";
             return false;
@@ -57,11 +84,9 @@ bool VorbisDecoder::open(Source* src, std::string* error) {
     }
     info_.channels = channels;
     info_.sampleRate = (int)rate;
-    info_.codec = "Vorbis";
+    info_.codec = useMkv_ ? std::string("Vorbis (") + mkv_.containerName() + ")" : "Vorbis";
     if (!parseSetup(hdr[2], error)) return false;
 
-    dataStart_ = ogg_.pageOffset();
-    // o 1º pacote de áudio começa numa página nova: o próximo pacote lido sai de lá
     for (int b = 0; b < 2; b++) {
         imdct_[b].init(bs_[b], 1.0);
         int n = bs_[b] / 2;
@@ -78,10 +103,31 @@ bool VorbisDecoder::open(Source* src, std::string* error) {
 
     origin_ = 0;
     preroll_ = 2 * bs_[1];
-    finishOpen(ogg_.lastGranule());
+    if (useMkv_) {
+        // fim: tempo do último pacote + amostras que ele completa ((anterior + atual) / 4)
+        int64_t end = 0;
+        auto last = mkv_.tail(2);
+        if (last.size() == 2 && last[1].ptsNs != MatroskaDemuxer::kNoPts) {
+            int a = packetBlockSize(last[0].data), b = packetBlockSize(last[1].data);
+            if (a > 0 && b > 0) end = nsToSamples(last[1].ptsNs) + a / 4 + b / 4 - nsToSamples(last[1].discardNs);
+        }
+        if (end <= 0 && mkv_.durationNs > 0) end = nsToSamples((int64_t)mkv_.durationNs);
+        finishOpen(std::max<int64_t>(end, 0));
+    } else {
+        finishOpen(ogg_.lastGranule());
+    }
     info_.bitrateKbps = nominal > 0 ? nominal / 1000 : 0;
     if (info_.bitrateKbps == 0 && total_ > 0) info_.bitrateKbps = (int)(src->size() * 8 * rate / total_ / 1000);
     return true;
+}
+
+int VorbisDecoder::packetBlockSize(const std::vector<uint8_t>& pkt) const {
+    if (pkt.empty() || modes_.empty()) return 0;
+    BitBufLE br(pkt.data(), pkt.size());
+    if (br.get(1) != 0) return 0;
+    uint32_t m = br.get(modeBits_);
+    if (m >= modes_.size()) return 0;
+    return bs_[modes_[m].blockflag];
 }
 
 bool VorbisDecoder::parseSetup(const std::vector<uint8_t>& p, std::string* error) {
