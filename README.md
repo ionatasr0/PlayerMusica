@@ -62,7 +62,7 @@ Gera um APK por arquitetura em `app/build/outputs/apk/release/` (arm64 é o dos 
 
 ### Testar os decodificadores no Linux
 
-Use C++17, Python 3 com NumPy e FFmpeg. O FFmpeg serve apenas como referência no host.
+Use C++17, Python 3 com NumPy, FFmpeg e FFprobe. O FFmpeg serve apenas como referência no host.
 Execute na raiz do repositório, em Bash.
 
 ```bash
@@ -88,10 +88,10 @@ O código de saída é diferente de zero em caso de divergência ou pasta vazia.
 A comparação em float32 não comprova saída bit-perfect no Android.
 O roteiro não gera APE. Para testar esse formato, inclua um clipe APE na pasta.
 
-#### Investigação de AAC em M4A
+#### Teste de regressão AAC em M4A
 
 O controle acima usa blocos completos sem síntese perceptual de ruído (PNS).
-Para reproduzir também as divergências de AAC a 44,1 kHz, execute na mesma sessão.
+Para reproduzir também os dois casos de AAC a 44,1 kHz, execute na mesma sessão.
 
 ```bash
 ffmpeg -v error -i "$d/test.wav" -c:a aac "$d/default.m4a"
@@ -101,9 +101,18 @@ python3 tools/compare_decoders.py ./decode_tool ffmpeg "$d"
 
 No ensaio com a revisão bca0f6b, o motor entregou os 180810 quadros originais
 e a referência devolveu 181248 nos dois arquivos. No trecho comum, a SNR passou
-de 7,8 para 135,5 dB ao desativar PNS no codificador. O teste estrito sinaliza
-ambos os casos. Investigue o preenchimento final e a síntese de ruído separadamente
-antes de atribuir a divergência a um defeito audível.
+de 7,8 para 135,5 dB ao desativar PNS no codificador. A correção do ganho PNS elevou a SNR linear a 135,4 dB no clipe padrão.
+O teste remove apenas o preenchimento final da referência comprovado pela duração
+do contêiner, limitado a menos de um bloco AAC. O seek restaura a sequência PNS
+a partir de um índice criado durante a leitura. O primeiro salto distante pode
+exigir a leitura de pacotes intermediários sem síntese de PCM.
+
+## Testes do Lume 0.2
+
+29 clipes sintéticos comparados em Linux, com AddressSanitizer e UBSan. Incluem
+10 quadros APE sintéticos e um AAC de 14 s. A saída física do Android e o
+consumo de bateria exigem avaliação em aparelho. Esta versão usa assinatura
+de teste e um identificador separado do PlayerMusica.
 
 ## Créditos de dados
 As tabelas Huffman e a janela de síntese do MP3 são dados da norma ISO/IEC 11172-3,
