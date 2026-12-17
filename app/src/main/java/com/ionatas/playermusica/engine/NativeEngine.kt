@@ -72,9 +72,8 @@ class NativeEngine(apiLevel: Int, nativeRate: Int, framesPerBurst: Int) {
     companion object {
         init { System.loadLibrary("pmengine") }
 
-        /** Formatos com decodificador próprio pronto (fase 1). */
-        val SUPPORTED = setOf("mp3", "flac", "wav")
-        /** Formatos reconhecidos na biblioteca; decodificador chega na fase 2. */
-        val KNOWN = setOf("mp3", "flac", "wav", "m4a", "opus", "ogg", "oga", "wma", "ape")
+        /** A biblioteca e a fila aceitam os mesmos formatos. O núcleo verifica os bytes. */
+        val SUPPORTED = setOf("mp3", "flac", "wav", "m4a", "aac", "opus", "ogg", "oga", "wma", "ape")
+        val KNOWN = SUPPORTED
     }
 }
