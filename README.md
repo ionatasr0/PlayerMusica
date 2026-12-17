@@ -1,5 +1,12 @@
 # PlayerMusica
 
+### Lume 0.3.1 • WMA Lossless experimental
+
+Leitura nativa de ASF 0x0163 estéreo, 16 bits, 44,1 ou 48 kHz, configuração 0x01A1. Validado com um fluxo de 44,1 kHz. Perfis com MCLMS, LPC, codificação aritmética, 24 bits, WMA Pro e Voice continuam fora do escopo. O reposicionamento pode percorrer os quadros desde o início.
+
+Referência técnica de interoperabilidade e validação externa de PCM: https://ffmpeg.org/doxygen/trunk/wmalosslessdec_8c_source.html . O novo módulo não vincula bibliotecas FFmpeg.
+
+
 Player de música para Android 8+ com **motor de áudio e decodificadores próprios** (C++),
 interface em Jetpack Compose com tema escuro e animações fluidas.
 
