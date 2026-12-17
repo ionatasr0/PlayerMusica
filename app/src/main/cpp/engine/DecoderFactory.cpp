@@ -1,0 +1,66 @@
+// PlayerMusica — identificação de formato e criação de decoders.
+#include "Decoder.h"
+#include "../decoders/WavDecoder.h"
+#include "../decoders/FlacDecoder.h"
+#include "../decoders/Mp3Decoder.h"
+
+namespace pm {
+
+Format sniffFormat(Source* src) {
+    uint8_t b[16] = {};
+    src->seek(0);
+    if (src->read(b, 16) < 4) return Format::Unknown;
+    int64_t skip = 0;
+    if (memcmp(b, "ID3", 3) == 0) {
+        skip = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)) + ((b[5] & 0x10) ? 10 : 0);
+        src->seek(skip);
+        memset(b, 0, sizeof(b));
+        src->read(b, 16);
+        if (memcmp(b, "fLaC", 4) == 0) return Format::Flac;
+        if (memcmp(b, "MAC ", 4) == 0) return Format::Ape;
+        return Format::Mp3;   // ID3v2 sem outra assinatura → quase sempre MP3
+    }
+    if ((memcmp(b, "RIFF", 4) == 0 || memcmp(b, "RF64", 4) == 0) && memcmp(b + 8, "WAVE", 4) == 0) return Format::Wav;
+    if (memcmp(b, "fLaC", 4) == 0) return Format::Flac;
+    if (memcmp(b, "OggS", 4) == 0) return Format::Ogg;
+    if (memcmp(b + 4, "ftyp", 4) == 0) return Format::Mp4;
+    if (memcmp(b, "MAC ", 4) == 0) return Format::Ape;
+    static const uint8_t asf[8] = {0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11};
+    if (memcmp(b, asf, 8) == 0) return Format::Wma;
+    if (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) return Format::Mp3;
+    return Format::Unknown;
+}
+
+const char* formatName(Format f) {
+    switch (f) {
+        case Format::Wav: return "WAV";
+        case Format::Flac: return "FLAC";
+        case Format::Mp3: return "MP3";
+        case Format::Ogg: return "OGG/Opus";
+        case Format::Mp4: return "M4A";
+        case Format::Wma: return "WMA";
+        case Format::Ape: return "APE";
+        default: return "desconhecido";
+    }
+}
+
+std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
+    Format f = sniffFormat(src);
+    std::unique_ptr<Decoder> d;
+    switch (f) {
+        case Format::Wav: d = std::make_unique<WavDecoder>(); break;
+        case Format::Flac: d = std::make_unique<FlacDecoder>(); break;
+        case Format::Mp3: d = std::make_unique<Mp3Decoder>(); break;
+        case Format::Unknown:
+            // Sem assinatura clara: tenta MP3 (alguns arquivos têm lixo no início).
+            d = std::make_unique<Mp3Decoder>();
+            break;
+        default:
+            *error = std::string("Decodificador ") + formatName(f) + " chega na fase 2";
+            return nullptr;
+    }
+    if (!d->open(src, error)) return nullptr;
+    return d;
+}
+
+} // namespace pm
