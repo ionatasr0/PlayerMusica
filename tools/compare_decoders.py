@@ -44,12 +44,12 @@ def check(tool, ffmpeg, path, directory):
         raise ValueError('taxa ou canais inválidos')
     # Sem -ac ou -ar para não mascarar divergências de formato.
     ref = run(ffmpeg, '-v', 'error', '-xerror', '-i', path, '-map', '0:a:0',
-              '-f', 'f32le', '-').stdout
+              '-af', 'asetpts=N/SR/TB', '-f', 'f32le', '-').stdout
     expected = np.frombuffer(ref, dtype='<f4')
     actual = np.fromfile(out, dtype=np.float32)
     if actual.size < 2 * channels or actual.size % channels:
         raise ValueError('PCM incompleto ou curto demais para seek')
-    exact = codec.upper().startswith(('WAV', 'FLAC', 'ALAC', 'APE'))
+    exact = codec.upper().startswith(('WAV', 'FLAC', 'ALAC', 'APE', 'WMA LOSSLESS'))
     # O último pacote AAC pode incluir preenchimento além da duração editada.
     # A duração vem do contêiner, nunca do comprimento retornado pelo decoder.
     padding = 0
