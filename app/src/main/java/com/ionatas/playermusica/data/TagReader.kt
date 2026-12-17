@@ -3,13 +3,18 @@ package com.ionatas.playermusica.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.ParcelFileDescriptor
+import android.util.Base64
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.io.InputStream
 import java.nio.charset.Charset
 
 /**
- * Leitor de tags próprio: letras (ID3v2 USLT/SYLT, FLAC Vorbis Comment, arquivo .lrc)
- * e capa embutida (ID3v2 APIC, FLAC PICTURE).
+ * Leitor de tags próprio: letras (ID3v2 USLT/SYLT, comentários Vorbis em FLAC/Ogg/Opus,
+ * MP4 ©lyr, APEv2, arquivo .lrc) e capa embutida (ID3v2 APIC, FLAC PICTURE,
+ * METADATA_BLOCK_PICTURE, MP4 covr, APEv2 Cover Art).
  */
 object TagReader {
 
@@ -17,13 +22,18 @@ object TagReader {
 
     fun read(context: Context, track: Track, wantPicture: Boolean): Result {
         val r = runCatching {
-            context.contentResolver.openInputStream(track.uri)?.use { input ->
-                val head = ByteArray(4)
-                if (input.readFully(head) < 4) return@use Result()
-                when {
-                    head.startsWith("ID3") -> readId3(input, head, wantPicture)
-                    head.startsWith("fLaC") -> readFlac(input, wantPicture)
-                    else -> Result()
+            context.contentResolver.openFileDescriptor(track.uri, "r")?.let { pfd ->
+                ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+                    val head = ByteArray(12)
+                    if (input.readFully(head) < 12) return@use Result()
+                    when {
+                        head.startsWith("ID3") -> { input.channel.position(4); readId3(input, head.copyOf(4), wantPicture) }
+                        head.startsWith("fLaC") -> { input.channel.position(4); readFlac(input, wantPicture) }
+                        head.startsWith("OggS") -> readOgg(input.channel, wantPicture)
+                        head.copyOfRange(4, 8).startsWith("ftyp") -> readMp4(input.channel, wantPicture)
+                        head.startsWith("MAC ") -> readApeTag(input.channel, wantPicture)
+                        else -> Result()
+                    }
                 }
             } ?: Result()
         }.getOrDefault(Result())
@@ -141,33 +151,220 @@ object TagReader {
             when {
                 type == 4 -> {                      // VORBIS_COMMENT
                     val b = ByteArray(len); input.readFully(b)
-                    var p = 0
-                    val vlen = le32(b, p); p += 4 + vlen
-                    val n = le32(b, p); p += 4
-                    repeat(n) {
-                        if (p + 4 > b.size) return@repeat
-                        val l = le32(b, p); p += 4
-                        if (l < 0 || p + l > b.size) return@repeat
-                        val kv = String(b, p, l, Charsets.UTF_8); p += l
-                        val key = kv.substringBefore('=').uppercase()
-                        if (key == "LYRICS" || key == "UNSYNCEDLYRICS" || key == "SYNCEDLYRICS") {
-                            val v = kv.substringAfter('=')
-                            if (lyrics == null || key == "SYNCEDLYRICS") lyrics = v
-                        }
-                    }
+                    val (l, pic) = parseVorbisComments(b, 0, wantPicture)
+                    if (l != null) lyrics = l
+                    if (picture == null) picture = pic
                 }
                 type == 6 && wantPicture && picture == null -> {   // PICTURE
                     val b = ByteArray(len); input.readFully(b)
-                    var p = 4
-                    val ml = be32(b, p); p += 4 + ml
-                    val dl = be32(b, p); p += 4 + dl + 16
-                    val pl = be32(b, p); p += 4
-                    if (pl > 0 && p + pl <= b.size) picture = b.copyOfRange(p, p + pl)
+                    picture = parseFlacPicture(b)
                 }
                 else -> input.skipFully(len.toLong())
             }
         }
         return Result(lyrics = lyrics, picture = picture)
+    }
+
+
+    // ------------------------------------------------------------------ comentários Vorbis (FLAC, Ogg Vorbis, Opus)
+    /** Devolve (letra, imagem) de um bloco de comentários Vorbis começando em [start]. */
+    private fun parseVorbisComments(b: ByteArray, start: Int, wantPicture: Boolean): Pair<String?, ByteArray?> {
+        var lyrics: String? = null
+        var picture: ByteArray? = null
+        var p = start
+        val vlen = le32(b, p); if (vlen < 0) return null to null
+        p += 4 + vlen
+        val n = le32(b, p); p += 4
+        for (i in 0 until n) {
+            if (p + 4 > b.size) break
+            val l = le32(b, p); p += 4
+            if (l < 0 || p + l > b.size) break
+            val eq = (p until p + l).firstOrNull { b[it] == '='.code.toByte() } ?: run { p += l; null } ?: continue
+            val key = String(b, p, eq - p, Charsets.US_ASCII).uppercase()
+            when (key) {
+                "LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS" -> {
+                    val v = String(b, eq + 1, p + l - eq - 1, Charsets.UTF_8)
+                    if (lyrics == null || key == "SYNCEDLYRICS") lyrics = v
+                }
+                "METADATA_BLOCK_PICTURE", "COVERART" -> if (wantPicture && picture == null) {
+                    val raw = runCatching { Base64.decode(String(b, eq + 1, p + l - eq - 1, Charsets.US_ASCII), Base64.DEFAULT) }.getOrNull()
+                    if (raw != null) picture = if (key == "COVERART") raw else parseFlacPicture(raw)
+                }
+            }
+            p += l
+        }
+        return lyrics to picture
+    }
+
+    private fun parseFlacPicture(b: ByteArray): ByteArray? {
+        if (b.size < 32) return null
+        var p = 4
+        val ml = be32(b, p); if (ml < 0 || ml > b.size) return null
+        p += 4 + ml
+        val dl = be32(b, p); if (dl < 0 || dl > b.size) return null
+        p += 4 + dl + 16
+        if (p + 4 > b.size) return null
+        val pl = be32(b, p); p += 4
+        return if (pl > 0 && p + pl <= b.size) b.copyOfRange(p, p + pl) else null
+    }
+
+    // ------------------------------------------------------------------ Ogg (Vorbis / Opus)
+    private fun readOgg(ch: FileChannel, wantPicture: Boolean): Result {
+        // monta o 2º pacote (comentários) do primeiro fluxo lógico
+        val pkt = java.io.ByteArrayOutputStream()
+        var pos = 0L
+        var packetNo = 0
+        var serial = -1
+        val limit = 32L shl 20
+        while (pos < limit) {
+            val h = readAt(ch, pos, 27) ?: break
+            if (!h.startsWith("OggS")) break
+            val ser = le32(h, 14)
+            val nseg = h[26].u
+            val lace = readAt(ch, pos + 27, nseg) ?: break
+            var bodyPos = pos + 27 + nseg
+            val total = lace.sumOf { it.u }
+            if (serial == -1) serial = ser
+            if (ser == serial) {
+                var segStart = bodyPos
+                var acc = 0
+                for (i in 0 until nseg) {
+                    acc += lace[i].u
+                    if (lace[i].u < 255) {
+                        if (packetNo == 1) {
+                            readAt(ch, segStart, acc)?.let { pkt.write(it) }
+                            return parseOggComments(pkt.toByteArray(), wantPicture)
+                        }
+                        packetNo++
+                        segStart += acc; acc = 0
+                    }
+                }
+                if (acc > 0 && packetNo == 1) readAt(ch, segStart, acc)?.let { pkt.write(it) }
+            }
+            pos = bodyPos + total
+        }
+        return Result()
+    }
+
+    private fun parseOggComments(b: ByteArray, wantPicture: Boolean): Result {
+        val start = when {
+            b.size >= 8 && b.startsWith("OpusTags") -> 8
+            b.size >= 7 && b[0] == 3.toByte() && b.copyOfRange(1, 7).startsWith("vorbis") -> 7
+            else -> return Result()
+        }
+        val (l, pic) = parseVorbisComments(b, start, wantPicture)
+        return Result(lyrics = l, picture = pic)
+    }
+
+    // ------------------------------------------------------------------ MP4 / M4A
+    private fun readMp4(ch: FileChannel, wantPicture: Boolean): Result {
+        val size = ch.size()
+        var pos = 0L
+        while (pos + 8 <= size) {
+            val h = readAt(ch, pos, 16) ?: break
+            var len = be32(h, 0).toLong() and 0xffffffffL
+            var hdr = 8
+            if (len == 1L) { len = (be32(h, 8).toLong() shl 32) or (be32(h, 12).toLong() and 0xffffffffL); hdr = 16 }
+            else if (len == 0L) len = size - pos
+            if (len < hdr) break
+            if (h.copyOfRange(4, 8).startsWith("moov")) {
+                if (len > (64L shl 20)) return Result()
+                val moov = readAt(ch, pos + hdr, (len - hdr).toInt()) ?: return Result()
+                return parseMoov(moov, wantPicture)
+            }
+            pos += len
+        }
+        return Result()
+    }
+
+    /** Procura filhos de [type] em b[from, to). */
+    private fun findBox(b: ByteArray, from: Int, to: Int, type: String): IntRange? {
+        var p = from
+        while (p + 8 <= to) {
+            val len = be32(b, p)
+            if (len < 8 || p + len > to) return null
+            if (b.copyOfRange(p + 4, p + 8).startsWith(type)) return (p + 8) until (p + len)
+            p += len
+        }
+        return null
+    }
+
+    private fun parseMoov(b: ByteArray, wantPicture: Boolean): Result {
+        val udta = findBox(b, 0, b.size, "udta") ?: return Result()
+        val meta = findBox(b, udta.first, udta.last + 1, "meta") ?: return Result()
+        // 'meta' é FullBox no MP4 (4 bytes de versão/flags), mas não no QuickTime
+        val metaStart = if (meta.first + 8 <= b.size && b.copyOfRange(meta.first + 4, meta.first + 8).startsWith("hdlr")) meta.first else meta.first + 4
+        val ilst = findBox(b, metaStart, meta.last + 1, "ilst") ?: return Result()
+        var lyrics: String? = null
+        var picture: ByteArray? = null
+        var p = ilst.first
+        val end = ilst.last + 1
+        while (p + 8 <= end) {
+            val len = be32(b, p)
+            if (len < 8 || p + len > end) break
+            val isLyr = b[p + 4] == 0xA9.toByte() && b.copyOfRange(p + 5, p + 8).startsWith("lyr")
+            val isCovr = b.copyOfRange(p + 4, p + 8).startsWith("covr")
+            if (isLyr || (isCovr && wantPicture)) {
+                val data = findBox(b, p + 8, p + len, "data")
+                if (data != null && data.last + 1 - data.first >= 8) {
+                    val from = data.first + 8
+                    val to = data.last + 1
+                    if (isLyr && lyrics == null) lyrics = String(b, from, to - from, Charsets.UTF_8)
+                    if (isCovr && picture == null && to > from) picture = b.copyOfRange(from, to)
+                }
+            }
+            p += len
+        }
+        return Result(lyrics = lyrics, picture = picture)
+    }
+
+    // ------------------------------------------------------------------ APEv2 (Monkey's Audio)
+    private fun readApeTag(ch: FileChannel, wantPicture: Boolean): Result {
+        val size = ch.size()
+        for (footerPos in listOf(size - 32, size - 128 - 32)) {
+            if (footerPos < 0) continue
+            val f = readAt(ch, footerPos, 32) ?: continue
+            if (!f.startsWith("APETAGEX")) continue
+            val tagSize = le32(f, 12).toLong() and 0xffffffffL
+            val count = le32(f, 16)
+            if (tagSize < 32 || tagSize > minOf(footerPos + 32, 64L shl 20)) return Result()
+            val b = readAt(ch, footerPos + 32 - tagSize, (tagSize - 32).toInt()) ?: return Result()
+            var lyrics: String? = null
+            var picture: ByteArray? = null
+            var p = 0
+            for (i in 0 until count) {
+                if (p + 8 > b.size) break
+                val vlen = le32(b, p)
+                var k = p + 8
+                while (k < b.size && b[k] != 0.toByte()) k++
+                if (vlen < 0 || k + 1 + vlen > b.size) break
+                val key = String(b, p + 8, k - p - 8, Charsets.US_ASCII).uppercase()
+                val v = k + 1
+                when {
+                    key == "LYRICS" && lyrics == null -> lyrics = String(b, v, vlen, Charsets.UTF_8)
+                    key == "COVER ART (FRONT)" && wantPicture && picture == null -> {
+                        var z = v
+                        while (z < v + vlen && b[z] != 0.toByte()) z++   // nome do arquivo antes da imagem
+                        if (z + 1 < v + vlen) picture = b.copyOfRange(z + 1, v + vlen)
+                    }
+                }
+                p = v + vlen
+            }
+            return Result(lyrics = lyrics, picture = picture)
+        }
+        return Result()
+    }
+
+    private fun readAt(ch: FileChannel, pos: Long, n: Int): ByteArray? {
+        if (n < 0 || pos < 0) return null
+        val buf = ByteBuffer.allocate(n)
+        var at = pos
+        while (buf.hasRemaining()) {
+            val r = ch.read(buf, at)
+            if (r <= 0) return null
+            at += r
+        }
+        return buf.array()
     }
 
     // ------------------------------------------------------------------ helpers

@@ -91,7 +91,7 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
             d = std::make_unique<Mp3Decoder>();
             break;
         default:
-            *error = std::string("Decodificador ") + formatName(f) + " chega na fase 2";
+            *error = std::string("Formato ") + formatName(f) + " não suportado";
             return nullptr;
     }
     if (!d->open(src, error)) return nullptr;

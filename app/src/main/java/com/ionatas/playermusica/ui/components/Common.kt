@@ -124,7 +124,7 @@ fun TrackRow(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!track.supported) {
-                    FormatChip("${track.formatLabel} • fase 2")
+                    FormatChip("${track.formatLabel} • sem suporte")
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
