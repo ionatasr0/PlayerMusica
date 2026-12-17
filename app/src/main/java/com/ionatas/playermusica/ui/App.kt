@@ -181,7 +181,7 @@ private fun PermissionPrompt(onRequest: () -> Unit) {
         Text("Preciso ler suas músicas", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(
-            "O PlayerMusica procura arquivos MP3, FLAC, WAV, M4A, Opus, OGG, WMA e APE nas pastas do aparelho. Nada sai do seu celular.",
+            "O Lume Player procura músicas em MP3, FLAC, WAV, M4A, AAC, Opus, OGG, WMA e APE nas pastas do aparelho. A leitura é local.",
             color = Pm.TextDim, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
