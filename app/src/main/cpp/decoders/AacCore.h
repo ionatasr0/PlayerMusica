@@ -23,6 +23,8 @@ public:
     // Decodifica um bloco; out recebe 1024 × channels() floats intercalados.
     // Retorna false se o bloco estiver corrompido (out recebe silêncio).
     bool decode(const uint8_t* data, size_t len, float* out);
+    uint32_t noiseState() const { return rng_; }
+    void restoreNoise(uint32_t state) { rng_ = state; }
     void reset();   // zera a sobreposição (após seek)
 
     static const int kRates[13];
