@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: lume-arm64-${{ github.ref }}
+  group: lume-arm64-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   apk:
