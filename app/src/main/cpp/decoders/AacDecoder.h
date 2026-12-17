@@ -17,7 +17,7 @@ public:
 
 private:
     bool openAdts(std::string* error);
-    bool decodePacket(size_t i);
+    bool decodePacket(size_t i, bool indexOnly = false);
     int64_t packetTime(size_t i) const;       // em amostras de saída
     size_t packetAt(int64_t t) const;
 
@@ -28,7 +28,6 @@ private:
     AacCore core_;
     // Estado antes de cada grupo de 32 pacotes já lidos em sequência.
     std::vector<uint32_t> noiseIndex_;
-    bool indexing_ = true;
     double timeScale_ = 1.0;                   // amostras de saída por unidade de tempo do contêiner
     int64_t skip_ = 0, end_ = 0;               // em amostras de saída (absolutas)
     int64_t pos_ = 0;                          // próxima amostra a entregar (absoluta)
