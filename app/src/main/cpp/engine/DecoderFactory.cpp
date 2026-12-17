@@ -12,6 +12,7 @@
 #include "../decoders/Mp4Demuxer.h"
 
 namespace pm {
+std::unique_ptr<Decoder> makeWmaLossless();
 
 Format sniffFormat(Source* src) {
     uint8_t b[16] = {};
@@ -70,7 +71,13 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
             break;
         }
         case Format::Aac: d = std::make_unique<AacDecoder>(true); break;
-        case Format::Wma: d = std::make_unique<WmaDecoder>(); break;
+        case Format::Wma: {
+            AsfDemuxer probe;
+            if (!probe.open(src,error)) return nullptr;
+            if (probe.formatTag == 0x163) d = makeWmaLossless();
+            else d = std::make_unique<WmaDecoder>();
+            break;
+        }
         case Format::Ape: d = std::make_unique<ApeDecoder>(); break;
         case Format::Ogg: {
             // Vorbis ou Opus: olha o 1º pacote

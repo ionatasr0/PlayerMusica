@@ -28,7 +28,7 @@ bool WmaDecoder::open(Source* src, std::string* error) {
     if (asf_.formatTag == 0x160) version_ = 1;
     else if (asf_.formatTag == 0x161) version_ = 2;
     else if (asf_.formatTag == 0x162) { *error = "WMA Pro ainda não é suportado"; return false; }
-    else if (asf_.formatTag == 0x163) { *error = "WMA Lossless ainda não é suportado"; return false; }
+    else if (asf_.formatTag == 0x163) { *error = "WMA Lossless requer a rota de decodificação 0x0163"; return false; }
     else if (asf_.formatTag == 0x0A) { *error = "WMA Voice não é suportado"; return false; }
     else { *error = "ASF sem áudio WMA"; return false; }
     nch_ = asf_.channels;
