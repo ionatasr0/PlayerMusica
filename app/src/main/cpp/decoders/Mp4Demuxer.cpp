@@ -54,13 +54,20 @@ bool Mp4Demuxer::open(Source* src, std::string* error) {
 
     if (t.editMediaTime >= 0) {
         editSkip = t.editMediaTime;
-        if (t.editDuration > 0 && movieTimescale_ > 0)
-            editLength = t.editDuration * (int64_t)t.timescale / movieTimescale_;
+        if (t.editDuration > 0 && movieTimescale_ > 0 && t.timescale > 0) {
+            // Arredonda para a amostra mais próxima em vez de truncar a edição.
+            const int64_t half = movieTimescale_ / 2;
+            if (t.editDuration > (INT64_MAX - half) / t.timescale) {
+                *error = "Duração da edição M4A inválida";
+                return false;
+            }
+            editLength = (t.editDuration * (int64_t)t.timescale + half) / movieTimescale_;
+        }
     } else if (smpbSkip_ >= 0) {
         editSkip = smpbSkip_;
         editLength = smpbLength_ > 0 ? smpbLength_ : -1;
     }
-    if (editLength >= 0 && editSkip + editLength > mediaDuration) editLength = std::max<int64_t>(0, mediaDuration - editSkip);
+    if (editLength >= 0 && editLength > mediaDuration - editSkip) editLength = std::max<int64_t>(0, mediaDuration - editSkip);
     return true;
 }
 

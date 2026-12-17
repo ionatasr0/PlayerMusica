@@ -3,14 +3,14 @@
 Player de música para Android 8+ com **motor de áudio e decodificadores próprios** (C++),
 interface em Jetpack Compose com tema escuro e animações fluidas.
 
-## Status — Fase 1
+## Status dos decodificadores
 
 | Formato | Decodificador | Status |
 |---|---|---|
 | MP3 (MPEG-1/2/2.5 Layer III) | próprio, do zero | ✅ tocando (gapless via tag LAME, seek exato) |
 | FLAC (8–32 bits, até 8 canais) | próprio, do zero | ✅ tocando (bit-exato) |
 | WAV / RF64 (PCM 8–32, float, A-law, µ-law) | próprio, do zero | ✅ tocando (bit-exato) |
-| M4A (AAC/ALAC), Opus, OGG Vorbis, WMA, APE | — | 🔜 fase 2 (aparecem na biblioteca com o selo "fase 2") |
+| M4A (AAC/ALAC), Opus, OGG Vorbis, WMA, APE | próprios | Implementados no núcleo C++. Validação parcial, veja os testes abaixo. |
 
 ### Validação dos decodificadores
 Comparados amostra a amostra com uma referência (`tools/compare_decoders.py`):
@@ -60,12 +60,59 @@ Requer Android SDK (API 35) e NDK 27.
 ```
 Gera um APK por arquitetura em `app/build/outputs/apk/release/` (arm64 é o dos celulares atuais).
 
-### Testar os decodificadores no PC (Linux)
+### Testar os decodificadores no Linux
+
+Use C++17, Python 3 com NumPy, FFmpeg e FFprobe. O FFmpeg serve apenas como referência no host.
+Execute na raiz do repositório, em Bash.
+
+```bash
+src=app/src/main/cpp
+g++ -std=c++17 -O2 -o decode_tool "$src/test/decode_tool.cpp" \
+  "$src/engine/DecoderFactory.cpp" "$src"/decoders/*.cpp \
+  "$src"/decoders/opus/*.cpp "$src/dsp/Mdct.cpp"
+
+d=$(mktemp -d)
+ffmpeg -v error -f lavfi -i 'anoisesrc=d=4.1:r=44100:a=0.08:seed=536' -ac 2 "$d/test.wav"
+for pair in flac:flac libmp3lame:mp3 alac:m4a libopus:opus libvorbis:ogg wmav2:wma; do
+  ffmpeg -v error -i "$d/test.wav" -c:a "${pair%:*}" "$d/${pair/:/.}" || exit 1
+done
+ffmpeg -v error -i "$d/test.wav" -af 'aresample=48000,atrim=end_sample=196608' \
+  -c:a aac -aac_pns 0 "$d/control.m4a"
+python3 tools/compare_decoders.py ./decode_tool ffmpeg "$d"
 ```
-clang++ -std=c++17 -O2 -o decode_tool app/src/main/cpp/test/decode_tool.cpp \
-  app/src/main/cpp/engine/DecoderFactory.cpp app/src/main/cpp/decoders/*.cpp
-./decode_tool musica.mp3 saida.f32
+
+O teste usa clipes curtos em memória. Compara a saída float32 com a referência e o
+seek com a decodificação linear do próprio motor. Exige comprimentos iguais e
+erro zero para WAV, FLAC, ALAC e APE, ou SNR acima de 40 dB nos demais casos.
+O código de saída é diferente de zero em caso de divergência ou pasta vazia.
+A comparação em float32 não comprova saída bit-perfect no Android.
+O roteiro não gera APE. Para testar esse formato, inclua um clipe APE na pasta.
+
+#### Teste de regressão AAC em M4A
+
+O controle acima usa blocos completos sem síntese perceptual de ruído (PNS).
+Para reproduzir também os dois casos de AAC a 44,1 kHz, execute na mesma sessão.
+
+```bash
+ffmpeg -v error -i "$d/test.wav" -c:a aac "$d/default.m4a"
+ffmpeg -v error -i "$d/test.wav" -c:a aac -aac_pns 0 "$d/no_pns.m4a"
+python3 tools/compare_decoders.py ./decode_tool ffmpeg "$d"
 ```
+
+No ensaio com a revisão bca0f6b, o motor entregou os 180810 quadros originais
+e a referência devolveu 181248 nos dois arquivos. No trecho comum, a SNR passou
+de 7,8 para 135,5 dB ao desativar PNS no codificador. A correção do ganho PNS elevou a SNR linear a 135,4 dB no clipe padrão.
+O teste remove apenas o preenchimento final da referência comprovado pela duração
+do contêiner, limitado a menos de um bloco AAC. O seek restaura a sequência PNS
+a partir de um índice criado durante a leitura. O primeiro salto distante pode
+exigir a leitura de pacotes intermediários sem síntese de PCM.
+
+## Testes do Lume 0.2
+
+29 clipes sintéticos comparados em Linux, com AddressSanitizer e UBSan. Incluem
+10 quadros APE sintéticos e um AAC de 14 s. A saída física do Android e o
+consumo de bateria exigem avaliação em aparelho. Esta versão usa assinatura
+de teste e um identificador separado do PlayerMusica.
 
 ## Créditos de dados
 As tabelas Huffman e a janela de síntese do MP3 são dados da norma ISO/IEC 11172-3,

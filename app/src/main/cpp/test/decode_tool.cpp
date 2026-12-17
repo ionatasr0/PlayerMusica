@@ -18,16 +18,25 @@ int main(int argc, char** argv) {
     const auto& in = dec->info();
     fprintf(stderr, "%s %d Hz %d ch %d bits, %lld frames, %d kbps\n", in.codec.c_str(), in.sampleRate,
             in.channels, in.bitsPerSample, (long long)in.totalFrames, in.bitrateKbps);
-    if (argc > 3) dec->seek(atoll(argv[3]));
+    if (argc > 3 && !dec->seek(atoll(argv[3]))) {
+        fprintf(stderr, "seek falhou\n");
+        return 1;
+    }
     FILE* out = fopen(argv[2], "wb");
+    if (!out) { perror("fopen"); return 1; }
     std::vector<float> buf(4096 * in.channels);
     long long total = 0;
     int n;
     while ((n = dec->read(buf.data(), 4096)) > 0) {
-        fwrite(buf.data(), sizeof(float) * in.channels, n, out);
+        if (fwrite(buf.data(), sizeof(float) * in.channels, n, out) != (size_t)n) {
+            perror("fwrite");
+            fclose(out);
+            return 1;
+        }
         total += n;
     }
-    fclose(out);
+    if (fclose(out) != 0) { perror("fclose"); return 1; }
+    if (n < 0) { fprintf(stderr, "erro de leitura\n"); return 1; }
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     fprintf(stderr, "decodificados %lld frames em %.1f ms (%.0fx tempo real)\n", total, ms,
             total / (double)in.sampleRate * 1000.0 / ms);

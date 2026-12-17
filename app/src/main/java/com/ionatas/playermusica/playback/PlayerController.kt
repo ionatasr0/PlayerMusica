@@ -298,7 +298,7 @@ class PlayerController(private val app: Context, private val repo: LibraryReposi
         var target = i
         if (!q[target].track.supported || q[target].uid in failedUids) {
             val t = q[target].track
-            if (!t.supported) _messages.tryEmit("${t.formatLabel}: decodificador próprio chega na fase 2")
+            if (!t.supported) _messages.tryEmit("${t.formatLabel}: formato ainda não suportado")
             target = nextIndex(i, userSkip = true)
             if (target < 0 || target == i) { _index.value = i; setPlaying(false); return }
         }

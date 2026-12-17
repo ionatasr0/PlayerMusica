@@ -32,6 +32,7 @@ bool AacDecoder::open(Source* src, std::string* error) {
     pcm_.resize((size_t)1024 * info_.channels);
     pos_ = skip_;
     next_ = 0;
+    noiseIndex_.assign(1, core_.noiseState());
     return true;
 }
 
@@ -85,13 +86,16 @@ size_t AacDecoder::packetAt(int64_t t) const {
     return mp4_.sampleAt((int64_t)(t / timeScale_));
 }
 
-bool AacDecoder::decodePacket(size_t i) {
+bool AacDecoder::decodePacket(size_t i, bool indexOnly) {
     const auto& p = packets_[i];
     pkt_.resize(p.size + 8);
     src_->seek(p.offset);
     if (!src_->readFully(pkt_.data(), p.size)) return false;
     memset(pkt_.data() + p.size, 0, 8);
-    core_.decode(pkt_.data(), p.size, pcm_.data());   // bloco ruim vira silêncio, não erro
+    if (i % 32 == 0 && i / 32 == noiseIndex_.size())
+        noiseIndex_.push_back(core_.noiseState());
+    core_.decode(pkt_.data(), p.size, indexOnly ? nullptr : pcm_.data());   // bloco ruim vira silêncio, não erro
+    if (indexOnly) return true;
     pcmStart_ = packetTime(i);
     pcmLen_ = 1024;
     return true;
@@ -124,6 +128,14 @@ bool AacDecoder::seek(int64_t frame) {
     // um pacote de pré-rolagem para reconstruir a sobreposição do MDCT
     next_ = p > 0 ? p - 1 : 0;
     core_.reset();
+    // Reconstitui a sequência PNS desde o último ponto conhecido.
+    // Apenas o pacote anterior ao alvo precisa passar pelo banco de filtros.
+    const size_t slot = std::min(next_ / 32, noiseIndex_.size() - 1);
+
+    core_.restoreNoise(noiseIndex_[slot]);
+    for (size_t i = slot * 32; i < next_; ++i) {
+        if (!decodePacket(i, true)) return false;
+    }
     pcmLen_ = 0;
     pos_ = target;
     return true;

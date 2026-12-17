@@ -265,9 +265,10 @@ bool AacCore::readSpectral(BitBuf& br, Channel& ch, const int* pulsePos, const i
                         s[i] = (float)(int32_t)rng_;
                         e += s[i] * s[i];
                     }
-                    float scale = (float)(std::pow(2.0, 0.25 * (ch.sf[g][b] - 100 + 0)) / std::sqrt(std::max(e, 1e-30f)));
-                    // energia alvo: 2^(nrg/2) por banda, em escala de 16 bits
-                    scale *= 1.0f;
+                    // PNS já usa energia relativa ao ganho global - 90.
+                    // O deslocamento de 100 das bandas espectrais não se aplica.
+                    const float scale = (float)(std::exp2(0.25 * ch.sf[g][b]) /
+                                                std::sqrt(std::max(e, 1e-30f)));
                     for (int i = 0; i < width; i++) s[i] *= scale;
                     continue;
                 }
@@ -477,6 +478,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                 if (next >= nch) { ok = false; break; }
                 Channel& c = ch_[next];
                 if (!decodeIcs(br, c, false)) { ok = false; break; }
+                if (!out) { ++next; break; }
                 applyTns(c);
                 filterbank(c, out + outMap_[next], nch);
                 next++;
@@ -499,6 +501,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
                             for (int b = 0; b < l.ics.maxSfb; b++) msUsed[g][b] = (uint8_t)br.get1();
                 }
                 if (!decodeIcs(br, l, common) || !decodeIcs(br, r, common)) { ok = false; break; }
+                if (!out) { next += 2; break; }
                 if (common) {
                     if (msPresent) applyMs(l, r, msUsed, msPresent);
                     applyIntensity(l, r, msUsed, msPresent);
@@ -530,6 +533,7 @@ bool AacCore::decode(const uint8_t* data, size_t len, float* out) {
         }
         if (br.overrun()) ok = false;
     }
+    if (!out) return ok && next == nch;
     if (!ok || next < nch) {
         // bloco ruim: silêncio nos canais que faltaram, e a sobreposição continua
         for (int c = next; c < nch; c++) {
