@@ -17,6 +17,8 @@ Engine::Engine(int preferredRate, int framesPerBurst, OutputFactory primary, Out
     : cb_(std::move(cb)), primaryFactory_(std::move(primary)), fallbackFactory_(std::move(fallback)),
       preferredRate_(preferredRate), framesPerBurst_(framesPerBurst) {
     decBuf_.resize((size_t)kChunk * 8);
+    stereoBuf_.reserve(kChunk * 2);
+    pending_.reserve(kChunk * 4);
     thread_ = std::thread(&Engine::threadMain, this);
 }
 
@@ -138,6 +140,10 @@ std::unique_ptr<Engine::Track> Engine::openTrack(int fd, int64_t token) {
         return nullptr;
     }
     const auto& in = t->dec->info();
+    if (in.channels < 1 || in.channels > 8 || in.sampleRate < 1000 || in.sampleRate > 768000) {
+        if (cb_.event) cb_.event(EVT_ERROR, token, "Formato PCM inválido");
+        return nullptr;
+    }
     char buf[160];
     if (in.bitsPerSample > 0)
         snprintf(buf, sizeof buf, "%s • %.1f kHz • %d bits • %d kbps", in.codec.c_str(), in.sampleRate / 1000.0, in.bitsPerSample, in.bitrateKbps);
@@ -150,6 +156,8 @@ std::unique_ptr<Engine::Track> Engine::openTrack(int fd, int64_t token) {
 void Engine::pushMarker(const Track& t, int64_t srcFrame, bool end) {
     Marker m;
     m.ringPos = ring_.writeCount() + (int64_t)(pending_.size() - pendingPos_) / 2;
+    // Na transição contínua ainda há quadros da faixa anterior no filtro.
+    m.ringPos += resampler_.delayedFrames();
     m.srcFrame = srcFrame;
     m.token = t.token;
     m.end = end;
@@ -257,6 +265,15 @@ void Engine::handle(Command& c) {
             next_.reset();
             if (c.fd >= 0) {
                 next_ = openTrack(c.fd, c.token);
+                // A leitura pode ter acabado antes de a fila enviar a próxima faixa.
+                if (next_ && endQueued_ && !completedSent_ && cur_) {
+                    std::lock_guard<std::mutex> guard(markerMutex_);
+                    if (!markers_.empty() && markers_.back().end &&
+                        markers_.back().token == cur_->token) {
+                        markers_.pop_back();
+                        endQueued_ = false;
+                    }
+                }
                 if (next_ && cb_.event) cb_.event(EVT_NEXT_READY, c.token, "");
             }
             break;
@@ -331,14 +348,21 @@ bool Engine::fillOnce() {
     const auto& in = cur_->dec->info();
     const int ch = in.channels;
     int n = cur_->dec->read(decBuf_.data(), kChunk);
+    if (n > 0 && ch == 2) {
+        // O ring tem espaço para o bloco. Nenhuma cópia intermediária em taxa nativa.
+        if (resampler_.passthrough()) ring_.write(decBuf_.data(), n);
+        else {
+            resampler_.process(decBuf_.data(), n, pending_);
+            writePending();
+        }
+        return true;
+    }
     if (n > 0) {
         stereoBuf_.resize((size_t)n * 2);
         float* s = stereoBuf_.data();
         const float* d = decBuf_.data();
         if (ch == 1) {
             for (int i = 0; i < n; i++) s[i * 2] = s[i * 2 + 1] = d[i];
-        } else if (ch == 2) {
-            memcpy(s, d, sizeof(float) * 2 * n);
         } else {
             // downmix simples: FL FR FC LFE BL BR ... → estéreo
             const float c = 0.7071f;
@@ -354,6 +378,7 @@ bool Engine::fillOnce() {
         writePending();
         return true;
     }
+    if (n < 0 && cb_.event) cb_.event(EVT_ERROR, cur_->token, "Falha na leitura do áudio");
     // fim da faixa atual
     if (next_) {
         int newRate = next_->dec->info().sampleRate;
