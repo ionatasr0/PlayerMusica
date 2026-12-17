@@ -1,5 +1,7 @@
 """Compara clipes curtos em PCM float32 e testa o seek contra a leitura linear."""
+import json
 import math
+from fractions import Fraction
 import re
 import subprocess
 import sys
@@ -48,7 +50,23 @@ def check(tool, ffmpeg, path, directory):
     if actual.size < 2 * channels or actual.size % channels:
         raise ValueError('PCM incompleto ou curto demais para seek')
     exact = codec.upper().startswith(('WAV', 'FLAC', 'ALAC', 'APE'))
+    # O último pacote AAC pode incluir preenchimento além da duração editada.
+    # A duração vem do contêiner, nunca do comprimento retornado pelo decoder.
+    padding = 0
+    if codec == 'AAC' and path.suffix.lower() in ('.mp4', '.m4a'):
+        probe = Path(ffmpeg).with_name('ffprobe')
+        stream = json.loads(run(str(probe), '-v', 'error', '-select_streams', 'a:0',
+                                '-show_entries', 'stream=duration_ts,time_base',
+                                '-of', 'json', path).stdout)['streams'][0]
+        if 'duration_ts' in stream:
+            frames = Fraction(stream['time_base']) * stream['duration_ts'] * rate
+            extra = expected.size - int(frames) * channels
+            if frames.denominator == 1 and 0 < extra < 1024 * channels and extra % channels == 0:
+                padding = extra // channels
+                expected = expected[:-extra]
     linear_ok, linear = compare(actual, expected, exact)
+    if padding:
+        linear += f' (referência com {padding} quadros de preenchimento)'
     frame = min(int(rate * 3.3), actual.size // channels // 2)
     seek = directory / 'seek.f32'
     run(tool, path, seek, str(frame))
