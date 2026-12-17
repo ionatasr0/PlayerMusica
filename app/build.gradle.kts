@@ -13,9 +13,9 @@ android {
         applicationId = "com.ionatas.playermusica"
         minSdk = 26          // Android 8.0
         targetSdk = 35
-        applicationIdSuffix = ".lume"
-        versionCode = 2
-        versionName = "0.2.0-lume"
+        applicationIdSuffix = ".lume.v03"
+        versionCode = 3
+        versionName = "0.3.0-lume"
         ndk {
             // ARM cobre praticamente todos os celulares; x86_64 para o emulador.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
