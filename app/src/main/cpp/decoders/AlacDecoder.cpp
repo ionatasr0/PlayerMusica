@@ -31,7 +31,8 @@ bool AlacDecoder::open(Source* src, std::string* error) {
     int rate = (int)be32(&c[20]);
     if (rate <= 0) rate = mp4_.sampleRate;
     if (!maxFrame_ || maxFrame_ > 4096 * 4096 || nch_ < 1 || nch_ > kMaxCh ||
-        (sampleSize_ != 16 && sampleSize_ != 20 && sampleSize_ != 24 && sampleSize_ != 32) || rate <= 0) {
+        (sampleSize_ != 16 && sampleSize_ != 20 && sampleSize_ != 24 && sampleSize_ != 32) || rate <= 0 ||
+        riceLimit_ > 25 /* o leitor de bits espia no máximo 25 */) {
         *error = "ALAC: configuração inválida";
         return false;
     }
