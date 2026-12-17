@@ -132,14 +132,19 @@ bool ApeDecoder::open(Source* src, std::string* error) {
 
     // tabela de busca: posição de cada quadro
     int64_t firstFrame = junk + descLen + headerLen + seekLen + wavHeaderLen;
+    const int64_t fsize = src->size();
+    if ((version_ >= 3980 && (descLen < 52 || headerLen < 24)) ||
+        (fsize > 0 && (firstFrame >= fsize || wavTailLen >= fsize - firstFrame))) {
+        *error = "APE: dados de áudio ausentes ou truncados";
+        return false;
+    }
     framePos_.resize(totalFrames_);
     framePos_[0] = firstFrame;
     src->readLE32();
     for (uint32_t i = 1; i < totalFrames_; i++) {
         framePos_[i] = (int64_t)src->readLE32(&ok) + junk;
-        if (!ok || framePos_[i] < framePos_[i - 1]) { *error = "APE: tabela de busca inválida"; return false; }
+        if (!ok || framePos_[i] <= framePos_[i - 1] || (fsize > 0 && framePos_[i] >= fsize - wavTailLen)) { *error = "APE: tabela de busca inválida"; return false; }
     }
-    int64_t fsize = src->size();
     dataEnd_ = fsize > 0 ? fsize - wavTailLen : framePos_.back() + (int64_t)finalBlocks_ * 8;
     if (dataEnd_ <= framePos_.back()) dataEnd_ = framePos_.back() + (int64_t)finalBlocks_ * 8;
 
@@ -168,6 +173,7 @@ void ApeDecoder::rcStart() {
 }
 
 void ApeDecoder::rcNormalize() {
+    if (!rcRange_) { err_ = true; rcRange_ = 1u << 24; return; }
     while (rcRange_ <= (1u << 23)) {
         rcBuffer_ <<= 8;
         if (ptr_ < end_) rcBuffer_ += data_[ptr_++];
