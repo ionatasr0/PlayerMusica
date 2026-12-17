@@ -16,6 +16,11 @@ add_library(pmengine SHARED
     decoders/AacDecoder.cpp
     decoders/OggDemuxer.cpp
     decoders/VorbisDecoder.cpp
+    decoders/OggAudioDecoder.cpp
+    decoders/OpusDecoder.cpp
+    decoders/opus/Celt.cpp
+    decoders/opus/Silk.cpp
+    decoders/opus/OpusStream.cpp
     dsp/Mdct.cpp
     output/AAudioOutput.cpp
     output/OpenSLOutput.cpp

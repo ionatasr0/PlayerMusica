@@ -76,15 +76,9 @@ bool VorbisDecoder::open(Source* src, std::string* error) {
     prevRight_.assign(channels, std::vector<float>(bs_[1] / 2));
     floorBuf_.resize(bs_[1] / 2);
 
-    // duração pelo granule da última página
-    int64_t last = ogg_.lastGranule();
-    // fixa a origem decodificando até a primeira âncora
-    restart(true, 0);
-    // o início real dos dados é onde está a primeira página de áudio
-    while (!anchored_ && pump()) {}
-    origin_ = anchored_ ? std::max<int64_t>(0, pendStart_) : 0;
-    total_ = last > origin_ ? last - origin_ : 0;
-    info_.totalFrames = total_;
+    origin_ = 0;
+    preroll_ = 2 * bs_[1];
+    finishOpen(ogg_.lastGranule());
     info_.bitrateKbps = nominal > 0 ? nominal / 1000 : 0;
     if (info_.bitrateKbps == 0 && total_ > 0) info_.bitrateKbps = (int)(src->size() * 8 * rate / total_ / 1000);
     return true;
@@ -536,103 +530,6 @@ bool VorbisDecoder::decodePacket(const std::vector<uint8_t>& pkt) {
     }
     for (int c = 0; c < nch; c++) memcpy(prevRight_[c].data(), pcm_[c].data() + n2, sizeof(float) * n2);
     prevN_ = n;
-    return true;
-}
-
-void VorbisDecoder::restart(bool fromStart, int64_t target) {
-    prevN_ = 0;
-    pend_.clear();
-    pendPos_ = 0;
-    anchored_ = false;
-    eos_ = false;
-    atStart_ = fromStart;
-    discardUntil_ = target;
-    if (fromStart) ogg_.seekRaw(dataStart_);
-}
-
-// Lê e decodifica o próximo pacote, cuidando da âncora de granule.
-bool VorbisDecoder::pump() {
-    if (eos_) return false;
-    OggDemuxer::Packet p;
-    if (!ogg_.next(p)) { eos_ = true; return false; }
-    const int nch = info_.channels;
-    size_t before = pend_.size() / nch;
-    decodePacket(p.data);
-    size_t after = pend_.size() / nch;
-    if (p.granule >= 0) {
-        if (!anchored_) {
-            int64_t start = p.granule - (int64_t)(after - pendPos_);
-            // pendPos_ é 0 antes de ancorar
-            if (atStart_ && start < 0) {
-                // corte no início (stream que começa "antes de zero")
-                size_t drop = (size_t)std::min<int64_t>(-start, (int64_t)after);
-                pend_.erase(pend_.begin(), pend_.begin() + drop * nch);
-                after -= drop;
-                start = p.granule - (int64_t)after;
-            }
-            pendStart_ = start;
-            anchored_ = true;
-        } else {
-            int64_t end = pendStart_ + (int64_t)after;
-            if (p.eos && p.granule < end) {
-                // corte no fim
-                int64_t keep = std::max<int64_t>((int64_t)before, (int64_t)after - (end - p.granule));
-                (void)before;
-                keep = std::max<int64_t>(keep, 0);
-                pend_.resize((size_t)keep * nch);
-            }
-        }
-    }
-    if (p.eos) eos_ = true;
-    return true;
-}
-
-int VorbisDecoder::read(float* out, int maxFrames) {
-    const int nch = info_.channels;
-    int done = 0;
-    const int64_t endAbs = origin_ + total_;
-    while (done < maxFrames) {
-        size_t avail = pend_.size() / nch - pendPos_;
-        if (anchored_ && avail > 0) {
-            int64_t abs = pendStart_ + (int64_t)pendPos_;
-            if (abs < discardUntil_) {
-                size_t skip = (size_t)std::min<int64_t>((int64_t)avail, discardUntil_ - abs);
-                pendPos_ += skip;
-                continue;
-            }
-            if (total_ > 0 && abs >= endAbs) { pendPos_ = pend_.size() / nch; break; }
-            size_t n = std::min<size_t>(avail, (size_t)(maxFrames - done));
-            if (total_ > 0) n = (size_t)std::min<int64_t>((int64_t)n, endAbs - abs);
-            memcpy(out + (size_t)done * nch, pend_.data() + pendPos_ * nch, sizeof(float) * n * nch);
-            pendPos_ += n;
-            done += (int)n;
-            continue;
-        }
-        // compacta o que já foi entregue
-        if (pendPos_ > 0) {
-            pend_.erase(pend_.begin(), pend_.begin() + pendPos_ * nch);
-            if (anchored_) pendStart_ += (int64_t)pendPos_;
-            pendPos_ = 0;
-        }
-        if (!pump()) {
-            // fim sem âncora final: entrega o que houver
-            if (!anchored_ && !pend_.empty()) { anchored_ = true; pendStart_ = origin_; continue; }
-            break;
-        }
-    }
-    return done;
-}
-
-bool VorbisDecoder::seek(int64_t frame) {
-    int64_t target = origin_ + std::max<int64_t>(0, frame);
-    // perto do começo: decodifica do início
-    if (frame < 2 * bs_[1]) {
-        restart(true, target);
-        return true;
-    }
-    restart(false, target);
-    ogg_.seekGranule(target - 2 * bs_[1], dataStart_);
-    atStart_ = false;
     return true;
 }
 

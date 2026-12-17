@@ -5,6 +5,7 @@
 #include "../decoders/Mp3Decoder.h"
 #include "../decoders/AacDecoder.h"
 #include "../decoders/VorbisDecoder.h"
+#include "../decoders/OpusDecoder.h"
 
 namespace pm {
 
@@ -66,8 +67,8 @@ std::unique_ptr<Decoder> createDecoder(Source* src, std::string* error) {
             int nseg = h[26];
             const uint8_t* p = h + 27 + nseg;
             if (27 + nseg + 8 <= (int)sizeof(h) && memcmp(p, "OpusHead", 8) == 0) {
-                *error = "Decodificador Opus chega em breve";
-                return nullptr;
+                d = std::make_unique<OpusDecoder>();
+                break;
             }
             d = std::make_unique<VorbisDecoder>();
             break;

@@ -3,17 +3,15 @@
 #include "../engine/Decoder.h"
 #include "../dsp/Bits.h"
 #include "../dsp/Mdct.h"
-#include "OggDemuxer.h"
+#include "OggAudioDecoder.h"
 #include <array>
 #include <cstring>
 
 namespace pm {
 
-class VorbisDecoder final : public Decoder {
+class VorbisDecoder final : public OggAudioDecoder {
 public:
     bool open(Source* src, std::string* error) override;
-    int read(float* out, int maxFrames) override;
-    bool seek(int64_t frame) override;
 
     // Usado pelo detector: confere se o primeiro pacote é cabeçalho Vorbis.
     static bool isVorbisHeader(const std::vector<uint8_t>& p) { return p.size() >= 7 && p[0] == 1 && memcmp(&p[1], "vorbis", 6) == 0; }
@@ -50,14 +48,11 @@ private:
     bool decodeFloor1(BitBufLE& br, const Floor1& f, int* y) const;
     void renderFloor1(const Floor1& f, int* y, int n2, float* out) const;
     void decodeResidue(BitBufLE& br, const Residue& r, int n2, const std::vector<int>& chans, const bool* dnd);
-    // Decodifica um pacote de áudio; acrescenta as amostras prontas em pend_.
+    void decodeAudioPacket(const std::vector<uint8_t>& pkt) override { decodePacket(pkt); }
+    void resetCodec() override { prevN_ = 0; }
     bool decodePacket(const std::vector<uint8_t>& pkt);
-    bool pump();                      // lê e decodifica o próximo pacote; false no fim
-    void restart(bool fromStart, int64_t target);
 
     Source* src_ = nullptr;
-    OggDemuxer ogg_;
-    int64_t dataStart_ = 0, origin_ = 0, total_ = 0;
     int bs_[2] = {0, 0};
     std::vector<Codebook> books_;
     std::vector<Floor1> floors_;
@@ -75,12 +70,6 @@ private:
     std::vector<float> resBig_;
     std::vector<std::vector<int>> cls_;
 
-    // saída e linha do tempo (em granule)
-    std::vector<float> pend_;        // amostras intercaladas prontas
-    size_t pendPos_ = 0;             // frames já entregues de pend_
-    bool anchored_ = false, atStart_ = true, eos_ = false;
-    int64_t pendStart_ = 0;          // granule do 1º frame de pend_ (após ancorar)
-    int64_t discardUntil_ = 0;
 };
 
 } // namespace pm
